@@ -1,0 +1,218 @@
+.bin .panel-head {
+  gap: 5px;
+}
+.bin .bin-tab {
+  padding: 0 5px;
+  flex: none;
+}
+.fx-library {
+  padding: 12px 13px;
+}
+.fx-library .note {
+  margin: 7px 0 12px;
+}
+.fx-intro {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 4px 0 10px;
+  gap: 7px;
+}
+.fx-intro .muted {
+  font-weight: 400;
+}
+.fx-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.fx-card,
+.grade {
+  border-radius: 6px;
+  border: 1px solid var(--outline);
+  overflow: hidden;
+  background: var(--surface);
+  font-size: 12px;
+  text-align: left;
+}
+.fx-card:not(:disabled):hover,
+.grade:not(:disabled):hover {
+  border-color: #60cebc;
+}
+.fx-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+.fx-mark,
+.grade-mark {
+  display: grid;
+  place-items: center;
+  color: #cbdce9;
+  min-height: 64px;
+  background: radial-gradient(ellipse at 54% 82%, #335460, #16242b);
+}
+.fx-mark.e1 {
+  background: radial-gradient(ellipse at 45% 20%, #3c4a62, #1d242d);
+}
+.fx-mark.e2 {
+  background: radial-gradient(ellipse at 35% 70%, #226548, #10251c);
+  color: #89ebae;
+}
+.fx-mark.e3 {
+  background: radial-gradient(ellipse at 50% 50%, #6a5878, #302734);
+  color: #f6e2ff;
+}
+.fx-mark.e4 {
+  background: radial-gradient(ellipse at 50% 50%, #4d5664, #111419);
+}
+.fx-card .row {
+  min-height: 29px;
+  padding: 0 9px;
+}
+.fx-card .row svg,
+.grade > svg {
+  color: var(--mint);
+}
+.grade-list > .btn.labeled {
+  width: 100%;
+  min-height: 33px;
+}
+.grade-list .fx-intro {
+  margin-top: 20px;
+}
+.grade-list .grade {
+  width: 100%;
+  padding: 6px;
+  margin-bottom: 9px;
+  gap: 10px;
+}
+.grade > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.grade > div > div {
+  font-size: 11px;
+  color: var(--quiet);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.grade-mark {
+  min-height: 50px;
+  border-radius: 5px;
+  width: 54px;
+  background: #69553f;
+  color: #ffdbab;
+}
+.grade-mark.g1 {
+  background: #243f58;
+  color: #a9dcff;
+}
+.grade-mark.g2 {
+  background: #363b42;
+  color: #f0f0f0;
+}
+.effect-stack {
+  padding-inline: 12px;
+}
+.effect-stack .section-label {
+  gap: 8px;
+}
+.effect-stack .section-label .btn {
+  font-size: 12px;
+}
+.fx-item {
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 7px;
+  background: #20242c;
+}
+.fx-head {
+  background: #262c36;
+  min-height: 34px;
+  padding: 2px 5px;
+  gap: 0;
+}
+.fx-item.opened .fx-head {
+  background: #2a333d;
+}
+.fx-head .btn.icon {
+  min-width: 28px;
+  min-height: 28px;
+  width: 28px;
+  color: var(--quiet);
+}
+.fx-item .item-title {
+  justify-content: flex-start;
+  min-height: 28px;
+  padding-left: 2px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.fx-item.opened .item-title,
+.fx-head .btn:first-child {
+  color: var(--mint);
+}
+.fx-item.bypass .item-title,
+.fx-item.bypass .fx-head .btn:first-child {
+  color: var(--faint);
+}
+.fx-params {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.effect-line > button {
+  justify-content: flex-start;
+  flex: 0 0 47px;
+  color: var(--quiet);
+  min-height: 28px;
+  cursor: default;
+}
+.effect-line .range-field {
+  gap: 8px;
+}
+.effect-line .range-field input[type='range'] {
+  width: 50px;
+}
+.effect-line .range-field .n-field {
+  flex: 0 1 67px;
+}
+.mask-shape .segment .btn.labeled {
+  padding: 0 5px;
+  font-size: 12px;
+}
+.stack-add {
+  padding: 4px 0 10px;
+  gap: 8px;
+}
+.stack-add .btn.labeled {
+  font-size: 12px;
+  flex: 1;
+}
+.pick-layer {
+  pointer-events: all;
+  cursor: crosshair;
+}
+@media (max-width: 1320px) {
+  .bin .panel-head {
+    gap: 2px;
+    padding-inline: 8px;
+  }
+  .bin .bin-tab {
+    padding: 0 4px;
+    font-size: 12px;
+  }
+}
+.mask-interior,
+.mask-handle {
+  pointer-events: all;
+  cursor: move;
+  touch-action: none;
+}
+.mask-interior {
+  filter: drop-shadow(0 0 1px #000a);
+}

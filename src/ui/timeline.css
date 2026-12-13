@@ -1,0 +1,525 @@
+.timeline-body {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.ruler-zone {
+  flex: 1;
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+}
+.ruler-range {
+  position: absolute;
+  inset-block: 0;
+  background: #65e6cc17;
+  box-shadow:
+    inset 1px 0 var(--mint),
+    inset -1px 0 var(--mint);
+  pointer-events: none;
+}
+.track-scroll {
+  position: relative;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.lanes {
+  width: 100%;
+}
+.track .track-title {
+  position: sticky;
+  left: 0;
+  z-index: 5;
+  background: var(--panel);
+  cursor: pointer;
+}
+.track .track-title.target {
+  background: #252e34;
+  color: var(--text);
+  box-shadow: inset 2px 0 var(--mint);
+}
+.track-title.target > svg {
+  color: var(--mint);
+}
+.track-lane {
+  position: relative;
+}
+.lane-hint {
+  color: #8c96a5;
+  position: sticky;
+  left: calc(var(--gutter) + 16px);
+  line-height: 60px;
+  font-size: 12px;
+  margin-left: 16px;
+  pointer-events: none;
+}
+.clip,
+.ghost {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 5px;
+  overflow: hidden;
+  cursor: grab;
+  display: flex;
+  flex-direction: column;
+  color: #f3f8ff;
+  touch-action: none;
+  box-shadow: inset 0 0 0 1px #a8c7f13d;
+  border-right: 1px solid #101216;
+}
+.clip.video {
+  background: #395578;
+}
+.clip.audio {
+  background: #23675e;
+}
+.clip.caption {
+  background: #76562a;
+  color: #ffe0a3;
+}
+.clip.lost {
+  background: #692f38;
+}
+.clip-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  height: 21px;
+  flex: none;
+  font-size: 11px;
+  white-space: nowrap;
+  min-width: 0;
+}
+.clip-name > svg {
+  opacity: 0.85;
+}
+.subcode {
+  color: rgba(211, 232, 255, 0.75);
+  font-size: 10px;
+  letter-spacing: -0.18px;
+  margin-left: auto;
+}
+.filmstrip {
+  flex: 1;
+  background-image: var(--thumb);
+  background-color: #20334c;
+  background-size: auto 100%;
+  background-position: left center;
+  background-repeat: repeat-x;
+  opacity: 0.83;
+}
+.clip:hover {
+  filter: brightness(1.12);
+}
+.clip.selected:after {
+  position: absolute;
+  inset: 0;
+  content: '';
+  pointer-events: none;
+  border: 2px solid var(--mint);
+  border-radius: 5px;
+}
+.clip.moving {
+  opacity: 0.4;
+}
+.trim {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: min(10px, 30%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ew-resize;
+  z-index: 2;
+}
+.trim.left {
+  left: 0;
+}
+.trim.right {
+  right: 0;
+}
+.clip.selected .trim,
+.trim:hover {
+  background: #80ecdbb8;
+}
+.clip.selected .trim:before,
+.trim:hover:before {
+  content: '';
+  height: 13px;
+  max-height: 60%;
+  width: 2px;
+  background: #205952;
+  border-radius: 2px;
+}
+.head-layer {
+  position: absolute;
+  inset: 0 0 0 var(--gutter);
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 6;
+}
+.playhead,
+.guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--head);
+  box-shadow: 0 0 2px #0005;
+}
+.guide {
+  background: var(--mint);
+}
+.playhead i {
+  position: absolute;
+  pointer-events: auto;
+  cursor: ew-resize;
+  left: -6px;
+  top: 0;
+  width: 13px;
+  height: 16px;
+  clip-path: polygon(0 0, 100% 0, 100% 66%, 50% 100%, 0 66%);
+  background: var(--head);
+  border-radius: 2px;
+  touch-action: none;
+}
+.playhead.inactive {
+  opacity: 0.4;
+}
+.ghost {
+  border: 1px solid var(--mint);
+  background: #285e57b8;
+  color: #e0fff7;
+  position: absolute;
+  min-width: 4px;
+  z-index: 4;
+  overflow: visible;
+  pointer-events: none;
+}
+.ghost.invalid {
+  color: #ffcbc6;
+  background: #6c293399;
+  border-color: var(--head);
+}
+.ghost span {
+  font-size: 11px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  position: absolute;
+  white-space: nowrap;
+  padding: 3px 6px;
+  background: #0b1119db;
+  left: 4px;
+  top: 4px;
+  border-radius: 4px;
+}
+.dragging,
+.dragging * {
+  cursor: grabbing !important;
+}
+.asset-button {
+  cursor: grab;
+}
+.asset .asset-add {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  opacity: 0;
+  width: 28px;
+  min-height: 28px;
+  min-width: 28px;
+  border-radius: 6px;
+  background: var(--mint);
+  color: #09231d;
+  box-shadow: 0 2px 8px #0005;
+}
+.asset:hover .asset-add,
+.asset .asset-add:focus-visible {
+  opacity: 1;
+}
+.asset .asset-add:hover:not(:disabled) {
+  background: #93f3e1;
+  color: var(--base);
+}
+.key-button.btn.labeled {
+  font: 600 14px var(--mono);
+  padding: 0;
+  width: 28px;
+  min-width: 28px;
+}
+.marked {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  background: #64edd04a;
+  border-inline: 2px solid var(--mint);
+  border-radius: 2px;
+}
+.selection-info {
+  padding: 5px 12px;
+  margin-bottom: 10px;
+  background: var(--inset);
+  border-radius: 6px;
+}
+.info-row .time-input {
+  font-size: 12px;
+  text-align: right;
+  padding: 0 3px;
+}
+.nudge {
+  margin: 8px 0;
+  gap: 6px;
+}
+.nudge .muted {
+  margin-right: auto;
+}
+@container (max-width:460px) {
+  .transport .time-input {
+    width: 88px;
+    font-size: 12px;
+  }
+  .transport-extra {
+    gap: 0;
+  }
+  .player-buttons {
+    gap: 0;
+  }
+  .transport {
+    padding-inline: 6px;
+  }
+}
+.track-add {
+  padding: 0 7px;
+}
+.track-add .btn {
+  font-size: 12px;
+  color: #b8c1ce;
+  min-height: 28px;
+}
+.track-title.controls {
+  padding: 0 5px 0 9px;
+  gap: 0;
+}
+.controls .track-label {
+  height: 30px;
+  max-width: calc(100% - 140px);
+  min-width: 33px;
+  justify-content: flex-start;
+  font-size: 12px;
+  color: #bdc6d3;
+}
+.controls .track-label:hover,
+.controls.target .track-label {
+  color: var(--mint);
+}
+.controls .btn.icon {
+  min-height: 28px;
+  min-width: 28px;
+  width: 28px;
+  border-radius: 4px;
+  color: #98a4b7;
+}
+.controls .btn.active {
+  color: var(--mint);
+}
+.controls.locked .btn.active {
+  color: #ffcd87;
+  background: #413323;
+}
+.controls input {
+  width: 100%;
+}
+.track-popup {
+  position: fixed;
+  max-height: calc(100vh - 16px);
+  z-index: 120;
+  min-width: 178px;
+  font-size: 12px;
+}
+.track-popup .destructive,
+.track-popup .destructive svg {
+  color: #ff998e;
+}
+.locked-lane:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(-55deg, #8a99af0d, #8a99af0d 3px, transparent 3px, transparent 9px);
+  pointer-events: none;
+}
+.locked-lane .clip {
+  cursor: not-allowed;
+  opacity: 0.68;
+}
+.clip.concealed {
+  opacity: 0.45;
+}
+.lanes {
+  position: relative;
+}
+.marquee {
+  pointer-events: none;
+  position: absolute;
+  background: #65e6cc1c;
+  border: 1px solid #65e6ccae;
+  z-index: 3;
+  border-radius: 2px;
+}
+@media (max-width: 1100px) {
+  .tools {
+    gap: 2px;
+  }
+  .tools input[type='range'] {
+    width: 86px;
+  }
+}
+.clip-preview {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+.filmstrip,
+.waveform {
+  position: relative;
+  overflow: hidden;
+}
+.clip-preview canvas {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  pointer-events: none;
+}
+.waveform {
+  height: 12px;
+  background: #233d55;
+}
+.waveform.silent {
+  opacity: 0.36;
+}
+.clip.audio .waveform {
+  flex: 1;
+  background: #1b514c;
+}
+.clip.video .clip-name {
+  height: 19px;
+  background: #334e71;
+}
+.clip.video.lost .clip-name {
+  background: transparent;
+}
+.clip.audio .clip-name {
+  height: 18px;
+}
+.clip-keys {
+  position: absolute;
+  bottom: 2px;
+  left: 2px;
+  right: 2px;
+  background: #0b121eb3;
+  height: 14px;
+  border-radius: 0 0 4px 4px;
+  pointer-events: none;
+}
+.clip-keys button {
+  width: 17px;
+  height: 18px;
+  position: absolute;
+  top: -2px;
+  transform: translateX(-50%);
+  color: #ffdf86;
+  pointer-events: auto;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.clip-keys button:hover {
+  color: white;
+  filter: drop-shadow(0 0 2px #fff);
+}
+.track.show-keys .clip:has(.clip-keys) {
+  padding-bottom: 18px;
+}
+.track.show-keys .clip:has(.clip-keys) .fade-mark {
+  bottom: 18px;
+}
+.track.show-keys .clip.video:has(.clip-keys) .fade-mark {
+  top: calc(100% - 30px);
+}
+.clip-keys {
+  height: 16px;
+  background: #14212ecc;
+}
+.clip-keys button {
+  top: -1px;
+}
+
+/* Alpha is part of the media, the checker is a bin/timeline aid only. */
+.alpha-grid {
+  --grid: conic-gradient(#313941 25%, #454e59 0 50%, #313941 0 75%, #454e59 0);
+  background-image: var(--grid);
+  background-size: 12px 12px;
+}
+.filmstrip.alpha-grid {
+  background-image: var(--thumb), var(--grid);
+  background-size:
+    auto 100%,
+    10px 10px;
+  background-repeat: repeat-x, repeat;
+}
+.timeline.compact .clip,
+.timeline.compact .ghost {
+  top: 2px;
+  bottom: 2px;
+  border-radius: 4px;
+}
+.timeline.compact .lane-hint {
+  line-height: 38px;
+}
+.timeline.compact .clip.video:not(.lost) .clip-name,
+.timeline.compact .clip.audio:not(.lost) .clip-name {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(#132033ec, #132033ab 76%, transparent);
+  height: 19px;
+  padding: 0 9px 2px;
+  text-shadow: 0 1px 2px #101216;
+}
+.timeline.compact .clip.audio:not(.lost) .clip-name {
+  background: linear-gradient(#0b342fe5, #0b342f9e 74%, transparent);
+}
+.timeline.compact .clip.caption .clip-name {
+  height: 100%;
+}
+.timeline.compact .clip.audio .waveform {
+  padding-top: 6px;
+}
+.timeline.compact .clip.audio .fade-mark {
+  top: 14px;
+  z-index: 1;
+}
+.timeline.compact .clip.video .waveform {
+  height: 9px;
+}
+.timeline.compact .clip.video .fade-mark {
+  top: calc(100% - 9px);
+  z-index: 1;
+}
+.timeline.compact .track.show-keys .clip.video:has(.clip-keys) .fade-mark {
+  top: calc(100% - 27px);
+}
+.timeline.compact .clip.selected:after {
+  z-index: 1;
+}
+.timeline.compact .clip-keys {
+  z-index: 1;
+}

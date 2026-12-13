@@ -1,0 +1,48 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "FrameFerry",
+  "version": "1.0.0",
+  "identifier": "studio.frameferry.editor",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{
+      "label": "main",
+      "title": "帧渡 FrameFerry",
+      "width": 1440,
+      "height": 900,
+      "minWidth": 960,
+      "minHeight": 630,
+      "center": true,
+      "resizable": true,
+      "visible": false,
+      "theme": "Dark",
+      "backgroundColor": "#101216",
+      "dragDropEnabled": true
+    }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost 'self' asset: http://asset.localhost blob:; img-src 'self' data: blob: asset: http://asset.localhost; media-src 'self' blob: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'",
+      "assetProtocol": { "enable": true, "scope": [] }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "icon": ["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.icns","icons/icon.ico"],
+    "resources": {
+      "../fixtures/A.mp4": "fixtures/A.mp4",
+      "../fixtures/B.mp4": "fixtures/B.mp4",
+      "../fixtures/captions.srt": "fixtures/captions.srt"
+    },
+    "fileAssociations": [{
+      "ext":["fferry"], "name":"帧渡工程", "role":"Editor", "rank":"Owner",
+      "mimeType":"application/vnd.frameferry.project+json",
+      "exportedType":{"identifier":"studio.frameferry.project","conformsTo":["public.json"]}
+    }],
+    "macOS": { "minimumSystemVersion": "13.0" }
+  }
+}

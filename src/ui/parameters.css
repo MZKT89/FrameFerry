@@ -1,0 +1,233 @@
+.inspector-section {
+  padding: 10px 14px 16px;
+  font-size: 12px;
+}
+.inspector-section hr {
+  margin: 11px 0;
+}
+.inspector-section summary {
+  padding: 6px 0;
+  font-weight: 550;
+  cursor: pointer;
+  min-height: 28px;
+  color: #e5e9f0;
+}
+.inspector-tabs {
+  margin: 0 12px 3px;
+  min-height: 34px;
+}
+.inspector-tabs .btn.labeled {
+  font-size: 12px;
+  min-height: 28px;
+  padding: 0 8px;
+}
+.section-label {
+  font-weight: 600;
+  color: #ecf0f7;
+  min-height: 28px;
+  margin-bottom: 5px;
+}
+.section-label .btn.icon,
+.key-edit .btn.icon {
+  width: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  color: #9faaba;
+}
+.fit-line {
+  margin-bottom: 10px;
+}
+.n-field {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: #101419;
+  border-radius: 5px;
+  color: var(--quiet);
+  height: 28px;
+  min-width: 0;
+  flex: 0 1 84px;
+  border: 1px solid #303640;
+}
+.n-field:hover {
+  border-color: #4a5765;
+}
+.n-field:focus-within {
+  border-color: var(--mint);
+}
+.n-field input {
+  background: transparent;
+  border: none;
+  padding: 1px 2px 1px 6px;
+  width: 100%;
+  height: 100%;
+  line-height: 26px;
+  cursor: ew-resize;
+  outline: none !important;
+  font-size: 12px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.n-field input:focus {
+  cursor: text;
+}
+.n-field > span {
+  font-size: 10.5px;
+  color: #929dae;
+  padding-right: 6px;
+  pointer-events: none;
+}
+.prop-line {
+  margin: 0 0 5px;
+}
+.prop-line > .row {
+  gap: 2px;
+}
+.prop-name {
+  width: 58px;
+  flex: none;
+  text-align: left;
+  justify-content: flex-start;
+  min-height: 28px;
+  color: #aeb8c8;
+}
+.prop-line.current .prop-name,
+.prop-name:hover {
+  color: var(--mint);
+}
+.prop-line .btn.icon,
+.key-actions button {
+  width: 28px;
+  min-height: 28px;
+  min-width: 28px;
+  color: #aab3c2;
+}
+.key-actions {
+  gap: 0;
+  margin: 0;
+}
+.key-actions button:first-child,
+.key-actions button:last-child {
+  color: #97a3b4;
+}
+.key-actions .diamond {
+  border-radius: 5px;
+}
+.key-actions .diamond:hover {
+  background: #303642;
+}
+.key-actions .enabled,
+.key-actions .on {
+  color: var(--mint);
+}
+.key-actions .on {
+  background: #233c3d;
+}
+.key-actions .btn.icon:disabled {
+  opacity: 0.21;
+}
+.prop-line.with-range {
+  margin-bottom: 11px;
+}
+.range-field {
+  gap: 11px;
+  flex: 1;
+  min-width: 0;
+}
+.range-field input[type='range'] {
+  flex: 1;
+}
+.range-field .n-field {
+  flex: 0 0 78px;
+}
+.key-edit {
+  padding: 9px 7px 4px 9px;
+  border-radius: 6px;
+  background: var(--inset);
+  margin-top: 9px;
+}
+.key-title {
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--quiet);
+}
+.key-title > svg,
+.key-ticks button.here {
+  color: var(--mint);
+}
+.key-ticks {
+  display: flex;
+  gap: 4px;
+  overflow: auto;
+  margin: 8px 0;
+}
+.key-ticks button {
+  border-radius: 4px;
+  min-height: 28px;
+  padding: 2px 7px;
+  background: #292e37;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #b5c1d0;
+}
+.key-ticks button.here {
+  background: #20403e;
+}
+.key-edit select {
+  height: 28px;
+  padding: 0 4px;
+  font-size: 11.5px;
+  background: #222731;
+}
+.key-edit .time-input {
+  width: 94px;
+  font-size: 12px;
+  padding: 0 2px;
+  text-align: left;
+}
+.key-end .note,
+.key-end .btn.labeled {
+  font-size: 11px;
+  padding-inline: 2px;
+}
+.key-end {
+  margin-top: 2px;
+}
+.spatial-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 9px;
+  margin-top: 8px;
+}
+.scalar {
+  color: var(--quiet);
+  font-size: 11.5px;
+  white-space: nowrap;
+  justify-content: space-between;
+}
+.scalar .n-field {
+  flex-basis: 70px;
+}
+.canvas-controls {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  touch-action: none;
+}
+.layer-hit,
+.scale-handle,
+.rotate-handle {
+  pointer-events: all;
+  touch-action: none;
+  cursor: move;
+}
+.canvas-controls .outline {
+  stroke: white;
+  stroke-width: 1.25;
+  filter: drop-shadow(0 0 1px #0008);
+}
+.rotate-handle {
+  cursor: grab;
+}

@@ -1,0 +1,113 @@
+.fade-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+  color: var(--quiet);
+}
+.audio-controls .note {
+  margin-top: 11px;
+}
+.audio-controls .range-field input[type='range'] {
+  min-width: 0;
+  width: 70px;
+}
+.meter {
+  padding: 11px 11px 8px;
+  background: var(--inset);
+  border-radius: 6px;
+  margin: 15px 0 11px;
+}
+.meter-title {
+  color: var(--quiet);
+  margin-bottom: 5px;
+}
+.meter-title .mono {
+  font-size: 11px;
+}
+.peak-channel {
+  --level: 0%;
+  --hold: 0%;
+  font: 11px/1.6 var(--mono);
+  gap: 5px;
+  color: var(--quiet);
+}
+.peak-track {
+  position: relative;
+  border-radius: 2px;
+  flex: 1;
+  height: 8px;
+  background: #282d37;
+  overflow: hidden;
+}
+.peak-track div {
+  height: 100%;
+  background: linear-gradient(90deg, #43ceaf 0%, #59e5a6 70%, #ffc455 88%, #ff665a 99%);
+  clip-path: inset(0 calc(100% - var(--level)) 0 0);
+}
+.peak-track i {
+  position: absolute;
+  top: 0;
+  left: calc(var(--hold) - 2px);
+  width: 2px;
+  height: 100%;
+  background: var(--mint);
+}
+.peak-channel output {
+  flex: 0 0 36px;
+  text-align: right;
+}
+.peak-channel.clip-warning output {
+  color: var(--head);
+}
+.peak-channel.clip-warning .peak-track i {
+  background: var(--head);
+}
+.meter-ruler {
+  font: 9px var(--mono);
+  display: flex;
+  justify-content: space-between;
+  margin: 3px 38px 0 8px;
+  color: var(--faint);
+}
+.fade-mark {
+  position: absolute;
+  inset: 19px 0 0;
+  pointer-events: none;
+}
+.fade-curve {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+.fadeOut .fade-curve {
+  transform: rotateY(180deg);
+  left: auto;
+  right: 0;
+}
+.fade-point {
+  position: absolute;
+  top: -6px;
+  width: 14px;
+  height: 14px;
+  z-index: 1;
+  pointer-events: auto;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.fade-point:before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  background: #f5ffff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #0c342d85;
+}
+.fade-point:hover:before {
+  width: 11px;
+  height: 11px;
+  background: var(--mint);
+}
+.clip.video .fade-mark {
+  top: calc(100% - 12px);
+}

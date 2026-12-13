@@ -1,0 +1,65 @@
+dialog.export {
+  width: 520px;
+}
+.export .form {
+  gap: 12px;
+  padding: 17px 22px;
+}
+.export-meta {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 22px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.export-meta h3 {
+  margin-bottom: 5px;
+}
+.export-icon {
+  color: var(--mint);
+  background: var(--mint-dim);
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+}
+.file-path {
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  background: var(--inset);
+  border-radius: 6px;
+  padding: 10px;
+  font-size: 12px;
+  color: var(--quiet);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.export-error {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 22px 16px;
+  color: #ff9b8f;
+  overflow-wrap: anywhere;
+}
+.export .progress-top {
+  display: flex;
+  justify-content: space-between;
+}
+.progress-top b {
+  font-family: var(--mono);
+  font-size: 15px;
+  color: var(--mint);
+}
+.progress-meter {
+  height: 6px;
+  border-radius: 5px;
+  background: #383f4c;
+  overflow: hidden;
+}
+.progress-meter i {
+  height: 100%;
+  display: block;
+  background: var(--mint);
+}
