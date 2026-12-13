@@ -2,6 +2,11 @@
 <h1 align="center">帧渡 FrameFerry</h1>
 <p align="center">在 Mac 上剪视频，加字幕，做横竖两版。</p>
 <p align="center">本地剪辑 · 无需登录 · 导出无水印</p>
+<p align="center">
+  <a href="https://mzkt89.github.io/FrameFerry/"><strong>帧渡官网</strong></a> ·
+  <a href="https://mzkt89.github.io/FrameFerry/#demo">60 秒操作演示</a> ·
+  <a href="https://mzkt89.github.io/FrameFerry/#compare">横竖版对比</a>
+</p>
 
 帧渡是一款中文视频剪辑软件。把录屏、手机视频和配乐拖进同一条时间线，剪掉停顿，给重点画面加上特写，再导出 MP4。素材和工程都留在你的 Mac 上，断网也能剪。
 
