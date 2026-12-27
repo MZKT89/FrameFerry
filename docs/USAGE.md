@@ -1,6 +1,6 @@
 # 帧渡 FrameFerry · 使用指南
 
-本指南适用于从当前源码构建的帧渡。如果你下载了 Mac 预发行版，请查看 [v1.0.0 使用指南](https://github.com/MZKT89/FrameFerry/blob/v1.0.0/docs/USAGE.md)。
+本指南适用于帧渡 v1.1.0。仍在使用上一版？请查看 [v1.0.0 使用指南](https://github.com/MZKT89/FrameFerry/blob/v1.0.0/docs/USAGE.md)。
 
 ## 第一条成片
 

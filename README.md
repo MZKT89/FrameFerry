@@ -10,9 +10,11 @@
 
 帧渡是一款中文视频剪辑软件。把录屏、手机视频和配乐拖进同一条时间线，剪掉停顿，给重点画面加上特写，再导出 MP4。素材和工程都留在你的 Mac 上，断网也能剪。
 
-**[下载 Mac 版 · v1.0.0 预发行版](https://github.com/MZKT89/FrameFerry/releases/download/v1.0.0/FrameFerry-1.0.0-macOS-arm64.zip)**　ZIP · 38.6 MB　[发行说明](https://github.com/MZKT89/FrameFerry/releases/tag/v1.0.0)
+**[下载 Mac 版 · v1.1.0 预发行版](https://github.com/MZKT89/FrameFerry/releases/download/v1.1.0/FrameFerry-1.1.0-macOS-arm64.zip)**　[本版更新](https://github.com/MZKT89/FrameFerry/releases/tag/v1.1.0) · [上一版 v1.0.0](https://github.com/MZKT89/FrameFerry/releases/tag/v1.0.0)
 
 适用于搭载 Apple 芯片的 Mac，需要 macOS 13 或更高版本。此版本未通过 Apple 公证，系统可能拦截应用或媒体工具。遇到拦截时，请保留系统安全设置，参考下方的[本机构建说明](#在-mac-上运行)。
+
+**v1.1.0 新增**　把预览画质调到「自动」，播放时会按负载调整画质，暂停后回到原片检查细节。拖动时间线时优先显示刚选中的位置。片头、字幕或转场只占一小段时，导出会尽量只合成这些片段。
 
 ## 剪第一条片子
 
