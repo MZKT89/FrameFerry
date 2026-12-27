@@ -376,8 +376,8 @@ export class AvcReader {
       }
       return reader.get(position, signal)
     }
-    const g = position.group,
-      batch = this.getGroup(data, g)
+    const g = position.group
+    const batch = this.getGroup(data, g)
     await batch.ready
     signal.throwIfAborted()
     const item = batch.frames.get(Math.round((position.tick * 1e6) / T))

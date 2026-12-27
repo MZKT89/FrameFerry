@@ -1,6 +1,7 @@
+import { clipWindow } from '../core/clip-window'
 import { TransitionBadge } from './Transitions'
 import { FadePoints } from './Mixer'
-import { useRef, useEffect, useState, memo } from 'react'
+import { useRef, useEffect, useState, useMemo, memo } from 'react'
 import {
   ChevronsDownUp,
   Link2,
@@ -211,7 +212,7 @@ function Head({ offset }: { offset: number }) {
       <div
         className={'playhead' + (s.source ? ' inactive' : '')}
         onPointerDown={scrubTimeline}
-        style={{ left: x }}
+        style={{ left: 0, transform: `translate3d(${x}px, 0, 0)` }}
         title="拖动播放头"
       >
         <i />
@@ -348,7 +349,8 @@ export function Timeline() {
   }, [])
   const [ghost, setGhost] = useState<Ghost>()
   const [box, setBox] = useState<Box>()
-  const highlight = new Set(linked(p, selected))
+  const highlight = useMemo(() => new Set(linked(p, selected)), [p, selected])
+  const mediaById = useMemo(() => new Map(p.assets.map((a) => [a.id, a])), [p.assets])
   const moves = ghost?.moves ?? (ghost ? [ghost] : [])
   useEffect(() => onGhost((value) => setGhost(value)), [])
   useEffect(() => {
@@ -395,6 +397,10 @@ export function Timeline() {
         >
           <div className="lanes" style={{ minWidth: 'calc(var(--gutter) + ' + w + 'px)' }}>
             {p.tracks.map((t) => {
+              const shown =
+                t.clips.length < 64
+                  ? t.clips
+                  : clipWindow(t.clips, zoom, viewportX - 256, viewportX + viewportWidth + 512, 1)
               const expanded =
                 property &&
                 !t.locked &&
@@ -420,14 +426,14 @@ export function Timeline() {
                     {mainTrack(p) === t && !duration && !ghost && (
                       <span className="lane-hint">拖入素材开始剪辑</span>
                     )}
-                    {t.clips.map((c) => (
+                    {shown.map((c) => (
                       <ClipView
                         checking={!!checkingMedia}
                         compact={compact}
                         viewportX={viewportX}
                         viewportWidth={viewportWidth + 512}
                         track={t}
-                        media={assetById(p, c.assetId)}
+                        media={mediaById.get(c.assetId ?? '')}
                         resource={resources.get(c.assetId ?? '')}
                         key={c.id}
                         c={c}
@@ -436,7 +442,7 @@ export function Timeline() {
                         ghost={moves.some((m) => m.key === c.id)}
                       />
                     ))}
-                    {t.clips.map(
+                    {shown.map(
                       (c) => c.outgoing && <TransitionBadge key={c.id} track={t} clip={c} zoom={zoom} />,
                     )}
                     {ghost &&

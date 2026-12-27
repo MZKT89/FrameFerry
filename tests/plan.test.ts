@@ -2,7 +2,21 @@ import { it, expect } from 'vitest'
 import { type Asset, newProject, newTrack, newClip, mainTrack, sequence } from '../src/core/project'
 import { T, frame } from '../src/core/time'
 import { setKey, setSpatial } from '../src/core/animation'
-import { buildPlan } from '../src/render/plan'
+import { buildPlan, compositeTimes, fullComposite } from '../src/render/plan'
+import { setTransition } from '../src/core/transitions'
+import { addEffect, createEffect } from '../src/core/effects'
+import { canPack } from '../src/render/nv12'
+import { insertText } from '../src/core/captions'
+import { defaultStyle } from '../src/core/text'
+
+it('默认打包保留高度保护和 NV12 字节对齐约束', () => {
+  expect(canPack(3840, 2160)).toBe(true)
+  expect(canPack(2160, 3840)).toBe(false)
+  expect(canPack(1080, 2730)).toBe(true)
+  expect(canPack(1080, 2732)).toBe(false)
+  expect(canPack(1918, 1080)).toBe(false)
+  expect(canPack(1920, 1079)).toBe(false)
+})
 
 const a: Asset = {
   id: 'a',
@@ -28,6 +42,31 @@ const a: Asset = {
 }
 const b: Asset = { ...a, id: 'b', uri: 'B.mov', width: 640, height: 360 }
 const settings = { width: 1920, height: 1080, fps: 30, bitrate: 7200, hardware: false } as const
+it('十分钟工程的三秒标题只合成 90 帧，保持音轨与原有直接剪接一致', () => {
+  const p = newProject('三秒标题')
+  p.assets.push(a)
+  mainTrack(p).clips.push(newClip(a, 0, 30, 0, 600 * T))
+  const cut = buildPlan(p, settings)
+  expect(cut.composite).toBe(false)
+  expect([...compositeTimes(cut)]).toEqual([])
+  insertText(p, { role: 'title', content: '帧渡', style: defaultStyle }, 300 * T, undefined, 3 * T)
+  const full = buildPlan(p, settings)
+  expect(full.composite).toBe(true)
+  expect(full.duration / frame(30)).toBe(18000)
+  expect(full.compositeRanges).toEqual([{ startFrame: 9000, endFrame: 9090, reasons: ['text'] }])
+  expect([...compositeTimes(full)]).toEqual(Array.from({ length: 90 }, (_, i) => (9000 + i) * frame(30)))
+  expect(full.audio).toEqual(cut.audio)
+  expect(full.video).toEqual(cut.video)
+  const retry = fullComposite(full)
+  expect(retry.audio).toBe(full.audio)
+  expect(retry.sources).toBe(full.sources)
+  expect(retry.video).toEqual([])
+  expect(retry.compositeRanges).toBeUndefined()
+  expect([...compositeTimes(retry)]).toHaveLength(18000)
+  const segment = (start: number, end: number) =>
+    buildPlan(p, { ...settings, range: { start: start * T, end: end * T } }).composite
+  expect([segment(0, 300), segment(300, 303), segment(303, 600)]).toEqual([false, true, false])
+})
 function scene() {
   const project = newProject('画中画', sequence())
   project.assets.push(a, b)
@@ -105,8 +144,124 @@ it('小数位置、翻转、关键帧、透明或变帧率交给逐帧渲染', (
     if (change === 'subframe') c.start += frame(60)
     const plan = buildPlan(p, settings)
     expect(plan.composite, change).toBe(true)
-    expect(plan.video).toEqual([])
+    expect(plan.video).toHaveLength(1)
+    expect(plan.compositeRanges).toMatchObject([
+      { startFrame: change === 'subframe' ? 31 : 30, endFrame: change === 'subframe' ? 91 : 90 },
+    ])
     expect(plan.overlays).toEqual([])
     expect(plan.audio.length).toBe(2)
   }
+})
+
+const title = { role: 'title' as const, content: '帧渡', style: defaultStyle }
+it('按工程画布计算取整后的输出尺寸，竖素材仍保持原比例', () => {
+  const p = newProject('画布取整', sequence(1920, 1080))
+  const tall = { ...b, width: 1080, height: 1920 }
+  p.assets.push(a, tall)
+  mainTrack(p).clips.push(newClip(a, 0, 30, 0, 3 * T), newClip(tall, 3 * T, 30, 0, 3 * T))
+  insertText(p, title, T, undefined, T)
+  const resized = buildPlan(p, { ...settings, width: 638, height: 360 })
+  expect(resized.compositeRanges).toHaveLength(1)
+  expect(resized.video.map((c) => c.canvasSize)).toEqual([
+    [638, 360],
+    [202, 360],
+  ])
+  expect(resized.audio.every((c) => !c.canvasSize)).toBe(true)
+  expect(buildPlan(p, settings).video.map((c) => c.canvasSize)).toEqual([undefined, [608, 1080]])
+  const hd = buildPlan(p, { ...settings, width: 1280, height: 720 })
+  expect(hd.video[1].canvasSize).toEqual([405, 720])
+})
+
+it('横片放入竖画布时分别取整两端边缘，允许奇数起点或奇数尺寸', () => {
+  const p = newProject('竖画布', sequence(1080, 1920))
+  p.assets.push(a)
+  mainTrack(p).clips.push(newClip(a, 0, 30, 0, 6 * T))
+  insertText(p, title, T, undefined, T)
+  for (const [width, height, h] of [
+    [360, 640, 202],
+    [720, 1280, 405],
+    [1080, 1920, 608],
+  ]) {
+    const plan = buildPlan(p, { ...settings, width, height })
+    expect(plan.video[0].canvasSize).toEqual([width, h])
+    expect(plan.compositeRanges).toHaveLength(1)
+  }
+})
+
+it('重叠或首尾相接的图层只合成一次，选区与隐藏轨道不扩展范围', () => {
+  const { project: p, clip } = scene()
+  addEffect(clip, createEffect('blur'))
+  insertText(p, title, 2 * T, undefined, 2 * T)
+  insertText(p, title, 4 * T, undefined, frame(30))
+  const opts = { ...settings, range: { start: 3 * T, end: 6 * T } }
+  const selection = buildPlan(p, opts)
+  expect(selection.compositeRanges).toEqual([{ startFrame: 0, endFrame: 31, reasons: ['text'] }])
+  expect([...compositeTimes(selection)]).toHaveLength(31)
+  p.tracks[0].hidden = true
+  expect(buildPlan(p, opts).composite).toBe(false)
+  p.tracks[0].hidden = false
+  mainTrack(p).clips[0].duration = 9 * T
+  const merged = buildPlan(p, settings)
+  expect(merged.compositeRanges).toEqual([{ startFrame: 30, endFrame: 121, reasons: ['effect', 'text'] }])
+  expect(merged.overlays).toEqual([])
+})
+
+it('转场中心前后保留两端素材和余量，即使选区不含切点另一侧', () => {
+  const p = newProject()
+  p.assets.push(a, b)
+  const left = newClip(a, 0, 30, T, 4 * T),
+    right = newClip(b, 4 * T, 30, T, 4 * T)
+  mainTrack(p).clips.push(left, right)
+  const step = frame(30)
+  expect(setTransition(p, left.id, 'push', 20 * step)).toBe(20 * step)
+  for (const [start, end, lo, hi] of [
+    [0, 240, 110, 130],
+    [90, 118, 20, 28],
+    [122, 160, 0, 8],
+  ]) {
+    const plan = buildPlan(p, { ...settings, range: { start: start * step, end: end * step } })
+    expect(plan.compositeRanges).toEqual([{ startFrame: lo, endFrame: hi, reasons: ['transition'] }])
+    expect(plan.sources.map((s) => s.path)).toEqual([a.uri, b.uri])
+    expect([...compositeTimes(plan)]).toEqual(Array.from({ length: hi - lo }, (_, i) => (lo + i) * step))
+  }
+})
+
+for (const fps of [24, 25, 30, 60] as const)
+  it(fps + ' fps 从选区首帧取样，稀疏字幕与逐帧可见性一致', () => {
+    const p = newProject()
+    p.assets.push(a)
+    mainTrack(p).clips.push(newClip(a, 0, 30, 0, 40 * T))
+    let seed = 13147
+    const random = () => (seed = (1664525 * seed + 1013904223) >>> 0) % 30
+    for (let i = 0; i < 20; i++)
+      insertText(p, title, (60 * i + random()) * frame(30), undefined, (1 + random()) * frame(30))
+    const start = frame(30) * 5
+    const plan = buildPlan(p, { ...settings, fps, range: { start, end: 39 * T } })
+    const expected = []
+    for (let tick = 0; tick < plan.duration; tick += frame(fps)) {
+      if (p.tracks[0].clips.some((c) => c.start <= start + tick && start + tick < c.start + c.duration))
+        expected.push(tick)
+    }
+    expect(expected.length).toBeGreaterThan(20)
+    expect([...compositeTimes(plan)]).toEqual(expected)
+  })
+
+it('密集或过度碎片化的合成采用整片路径，保留自动化混音与素材', () => {
+  const p = newProject()
+  p.assets.push(a)
+  const clip = newClip(a, 0, 30, 0, 300 * T)
+  mainTrack(p).clips.push(clip)
+  setKey(clip, 'gain', T, -3)
+  const cut = buildPlan(p, settings)
+  insertText(p, title, 0, undefined, 151 * T)
+  const dense = buildPlan(p, settings)
+  expect(dense.compositeRanges).toBeUndefined()
+  expect(dense.composite).toBe(true)
+  expect(dense.audio).toEqual(cut.audio)
+  p.tracks[0].clips = []
+  for (let i = 0; i < 65; i++) insertText(p, title, i * 4 * T, undefined, T)
+  const scattered = buildPlan(p, settings)
+  expect(scattered.compositeRanges).toBeUndefined()
+  expect(scattered.video).toEqual([])
+  expect(scattered.sources).toEqual(cut.sources)
 })

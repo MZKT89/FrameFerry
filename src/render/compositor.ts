@@ -79,30 +79,51 @@ export class Compositor {
       gl.uniform4f(this.u('crop'), ...g.crop)
       gl.uniform2f(this.u('orientation'), g.cos, g.sin)
       gl.uniform1f(this.u('opacity'), g.opacity)
-      if (this.uploaded.get(key) !== image || image instanceof HTMLVideoElement) {
+      const previous = this.uploaded.get(key)
+      if (previous !== image || image instanceof HTMLVideoElement) {
+        // Only these two paths guarantee RGBA storage at the supplied size.
+        const reuse =
+          !!previous &&
+          ('planes' in previous || 'pixels' in previous) &&
+          ('planes' in image || 'pixels' in image) &&
+          previous.width === image.width &&
+          previous.height === image.height
         if ('planes' in image) {
           try {
             this.converter ??= new ColorConverter(gl)
-            this.converter.convert(image, tex)
+            this.converter.convert(image, tex, reuse)
           } finally {
             gl.bindFramebuffer(gl.FRAMEBUFFER, target)
             gl.viewport(0, 0, width, height)
             gl.useProgram(this.program)
             gl.enable(gl.BLEND)
           }
-        } else if ('pixels' in image)
-          gl.texImage2D(
-            gl.TEXTURE_2D,
-            0,
-            gl.RGBA,
-            image.width,
-            image.height,
-            0,
-            gl.RGBA,
-            gl.UNSIGNED_BYTE,
-            image.pixels,
-          )
-        else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
+        } else if ('pixels' in image) {
+          if (reuse)
+            gl.texSubImage2D(
+              gl.TEXTURE_2D,
+              0,
+              0,
+              0,
+              image.width,
+              image.height,
+              gl.RGBA,
+              gl.UNSIGNED_BYTE,
+              image.pixels,
+            )
+          else
+            gl.texImage2D(
+              gl.TEXTURE_2D,
+              0,
+              gl.RGBA,
+              image.width,
+              image.height,
+              0,
+              gl.RGBA,
+              gl.UNSIGNED_BYTE,
+              image.pixels,
+            )
+        } else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
         this.uploaded.set(key, image)
       }
       const active = activeEffects(layer.clip)

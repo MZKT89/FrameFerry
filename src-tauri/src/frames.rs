@@ -8,13 +8,17 @@ use crate::{
 use std::{
     io::Write,
     process::ChildStdin,
-    sync::{atomic::Ordering, Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 use tauri::{
     ipc::{InvokeBody, Request},
     State,
 };
+use tokio::runtime::{Handle, RuntimeFlavor};
 
 pub type Port = Arc<Mutex<FramePipe>>;
 pub struct FramePipe {
@@ -44,6 +48,9 @@ impl FramePipe {
     }
     pub fn expired(&self) -> bool {
         self.input.is_some() && self.activity.elapsed() > Duration::from_secs(100)
+    }
+    pub fn delivered(&self) -> i64 {
+        self.next
     }
     fn write(&mut self, frame: i64, bytes: &[u8]) -> Fallible<()> {
         if self.next != frame || frame >= self.frames || bytes.len() != self.size {
@@ -78,6 +85,10 @@ pub async fn supply_frame(jobs: State<'_, Jobs>, request: Request<'_>) -> Fallib
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("请使用二进制传入合成帧".into());
     };
+    push(&jobs, id, frame, bytes).await
+}
+
+async fn push(jobs: &Jobs, id: &str, frame: i64, bytes: &[u8]) -> Fallible<()> {
     let job = jobs
         .running
         .lock()
@@ -89,13 +100,78 @@ pub async fn supply_frame(jobs: State<'_, Jobs>, request: Request<'_>) -> Fallib
         return Err(CANCELLED.into());
     }
     let stream = job.stream.ok_or("此任务不接受外部画面")?;
-    let bytes = bytes.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        stream
-            .lock()
-            .map_err(|_| "编码器输入异常")?
-            .write(frame, &bytes)
-    })
-    .await
-    .map_err(|_| "写入画面失败")?
+    deliver(stream, job.cancel, frame, bytes).await
+}
+
+async fn deliver(stream: Port, cancel: Arc<AtomicBool>, frame: i64, bytes: &[u8]) -> Fallible<()> {
+    let write = move |data: &[u8]| {
+        let mut pipe = stream.lock().map_err(|_| "编码器输入异常")?;
+        if cancel.load(Ordering::SeqCst) {
+            return Err(CANCELLED.into());
+        }
+        pipe.write(frame, data)
+    };
+    // The async command owns the IPC request until the write finishes. Let
+    // Tokio hand off other work while the pipe blocks, keeping the slice valid.
+    if Handle::try_current().is_ok_and(|h| h.runtime_flavor() == RuntimeFlavor::MultiThread) {
+        return tokio::task::block_in_place(|| write(bytes));
+    }
+    // A custom single-thread host cannot use block_in_place.
+    let owned = bytes.to_vec();
+    tauri::async_runtime::spawn_blocking(move || write(&owned))
+        .await
+        .map_err(|_| "写入画面失败")?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_and_cancelled_frames_do_not_advance() {
+        let port = FramePipe::new(2, 2, 2, true, false);
+        let mut pipe = port.lock().unwrap();
+        assert!(pipe.write(0, &[0; 5]).is_err());
+        assert!(pipe.write(1, &[0; 6]).is_err());
+        assert!(pipe.write(0, &[0; 6]).unwrap_err().contains("尚未就绪"));
+        drop(pipe);
+        let task = deliver(port.clone(), Arc::new(AtomicBool::new(true)), 0, &[0; 6]);
+        assert_eq!(tauri::async_runtime::block_on(task).unwrap_err(), CANCELLED);
+        assert_eq!(port.lock().unwrap().next, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn both_runtime_flavors_write_in_order_and_finish_at_eof() {
+        use std::process::{Command, Stdio};
+        use tokio::runtime::Builder;
+        for runtime in [
+            Builder::new_multi_thread()
+                .worker_threads(1)
+                .build()
+                .unwrap(),
+            Builder::new_current_thread().build().unwrap(),
+        ] {
+            let mut child = Command::new("cat")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let port = FramePipe::new(2, 2, 2, true, false);
+            port.lock().unwrap().open(child.stdin.take().unwrap());
+            let cancel = Arc::new(AtomicBool::new(false));
+            runtime.block_on(async {
+                for frame in [0, 1] {
+                    deliver(port.clone(), cancel.clone(), frame, &[frame as u8; 6])
+                        .await
+                        .unwrap();
+                }
+                assert!(deliver(port.clone(), cancel, 2, &[2; 6]).await.is_err());
+            });
+            assert!(port.lock().unwrap().input.is_none());
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success());
+            assert_eq!(out.stdout, [[0; 6], [1; 6]].concat());
+        }
+    }
 }

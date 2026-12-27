@@ -1,3 +1,4 @@
+import { clipWindow } from '../core/clip-window'
 import { editor as E } from '../editor'
 import {
   type Asset,
@@ -44,7 +45,7 @@ export function pointerSession(
   if (initial.button !== 0) return
   initial.preventDefault()
   const { clientX: x, clientY: y, pointerId } = initial
-  let active = false
+  let active = threshold === 0
   function move(e: PointerEvent) {
     if (e.pointerId !== pointerId) return
     if (!active && Math.hypot(e.clientX - x, e.clientY - y) < threshold) return
@@ -65,7 +66,8 @@ export function pointerSession(
     if (active) finish(e)
     else tap()
   }
-  function abort() {
+  function abort(e?: Event) {
+    if (e && 'pointerId' in e && e.pointerId !== pointerId) return
     remove()
     cancel()
   }
@@ -226,14 +228,37 @@ export function startClip(e: React.PointerEvent, track: Track, c: Clip, edge?: E
     },
   )
 }
-export function scrubTimeline(event: React.PointerEvent<HTMLElement>) {
-  if (event.button !== 0) return
+function scrubAt(event: React.PointerEvent<HTMLElement>, at: (x: number) => Tick, timeline: boolean) {
+  if (event.button !== 0 || E.s.busy || E.s.modal) return
   event.stopPropagation()
-  const move = (e: { clientX: number }) => {
-    E.timeline(clamp(positionAt(e.clientX), 0, Number.MAX_SAFE_INTEGER))
+  if (timeline && E.s.source) E.patch({ source: undefined })
+  const session = E.deck.beginScrub(timeline ? E.p : undefined)
+  let last = at(event.clientX)
+  session.move(last)
+  // The pointer can already be gone when WebKit delivers a queued event.
+  // Window-level listeners still receive its release/cancellation.
+  try {
+    event.currentTarget.setPointerCapture(event.pointerId)
+  } catch {
+    /* capture unavailable */
   }
-  move(event)
-  pointerSession(event, move, move, () => {}, 0)
+  pointerSession(
+    event,
+    (e) => {
+      last = at(e.clientX)
+      session.move(last)
+    },
+    (e) => session.finish(at(e.clientX)),
+    () => session.finish(last),
+    0,
+  )
+}
+export function scrubTimeline(event: React.PointerEvent<HTMLElement>) {
+  scrubAt(event, positionAt, true)
+}
+export function scrubMonitor(event: React.PointerEvent<HTMLElement>) {
+  const r = event.currentTarget.getBoundingClientRect()
+  if (r.width > 0) scrubAt(event, (x) => E.deck.length * clamp((x - r.left) / r.width, 0, 1), false)
 }
 
 function scrollAtEdge(e: PointerEvent) {
@@ -276,17 +301,16 @@ export function startBox(event: React.PointerEvent, track: Track, show: (r?: Box
       width = Math.abs(x2 - x),
       height = Math.abs(y2 - y)
     const selected = new Set(prev)
-    for (const el of content.querySelectorAll<HTMLElement>('[data-clip]')) {
-      const b = el.getBoundingClientRect()
-      if (
-        b.right >= left + rect.left &&
-        b.left <= left + rect.left + width &&
-        b.bottom >= top + rect.top &&
-        b.top <= top + rect.top + height
-      ) {
-        const key = el.dataset.clip!
-        if (!findClip(E.p, key)?.track.locked) selected.add(key)
-      }
+    // Selection spans the whole document, including clips that scrolled
+    // out of the mounted window after pointerdown.
+    const inset = E.s.compact ? 2 : 3
+    for (const lane of content.querySelectorAll<HTMLElement>('[data-lane]')) {
+      const row = trackById(E.p, lane.dataset.lane)
+      if (!row || row.locked) continue
+      const b = lane.getBoundingClientRect()
+      if (b.bottom - inset < top + rect.top || b.top + inset > top + rect.top + height) continue
+      const x0 = left + rect.left - b.left
+      for (const clip of clipWindow(row.clips, E.s.zoom, x0, x0 + width)) selected.add(clip.id)
     }
     E.select([...selected], track.id)
     show({ left, top, width, height })

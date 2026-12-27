@@ -19,6 +19,8 @@ export interface Segment {
   start: Tick
   duration: Tick
   sourceIn: Tick
+  /** Size of the centered picture on the exported pixel grid, before padding. */
+  canvasSize?: [number, number]
   mix?: Mix
   tempo?: Tempo
 }
@@ -33,14 +35,55 @@ export interface Source {
   fingerprint: string
   kind: Asset['kind']
 }
+type Reason = 'text' | 'transition' | 'effect' | 'image' | 'timing' | 'transform'
+/** Half-open output frame indices, relative to the export selection. */
+export interface CompositeRange {
+  startFrame: number
+  endFrame: number
+  reasons: Reason[]
+}
 export interface Plan extends Omit<Settings, 'range'> {
   composite: boolean
+  /** Only set for a mixed export. A full composite still uses the original pipe. */
+  compositeRanges?: CompositeRange[]
   nv12?: boolean
   sources: Source[]
   duration: Tick
   video: Segment[]
   overlays: Overlay[]
   audio: Segment[]
+}
+
+/** Keep one audio plan and the original protected sources even on a full retry. */
+export function fullComposite(plan: Plan): Plan {
+  return { ...plan, composite: true, compositeRanges: undefined, video: [], overlays: [] }
+}
+
+function unionRanges(spans: CompositeRange[]) {
+  const ranges: CompositeRange[] = []
+  for (const span of spans.sort((a, b) => a.startFrame - b.startFrame)) {
+    const last = ranges.at(-1)
+    if (!last || last.endFrame < span.startFrame) ranges.push(span)
+    else {
+      last.endFrame = Math.max(last.endFrame, span.endFrame)
+      const reason = span.reasons[0]
+      if (!last.reasons.includes(reason)) last.reasons.push(reason)
+    }
+  }
+  return ranges
+}
+
+/** Compact frame indices go to the pipe. Sampling always uses original timeline time. */
+export function* compositeTimes(plan: Plan) {
+  const step = frame(plan.fps)
+  if (!plan.composite) return
+  if (!plan.compositeRanges) {
+    for (let t = 0; t < plan.duration; t += step) yield t
+    return
+  }
+  for (const { startFrame, endFrame } of plan.compositeRanges) {
+    for (let i = startFrame; i < endFrame; i++) yield i * step
+  }
 }
 function staticGain(m?: Mix) {
   return !m || (!m.fadeIn && !m.fadeOut && !m.keys.length)
@@ -70,6 +113,16 @@ function pushSegment<T extends Segment>(list: T[], c: T) {
     last.duration += c.duration
     if (last.mix) last.mix = { ...last.mix, offset: 0, length: last.duration }
   } else list.push(c)
+}
+function canvasSize(p: Project, s: Settings, a: Asset): [number, number] | undefined {
+  const { width, height } = p.sequence
+  if (a.width * height === a.height * width && s.width * height === s.height * width) return
+  const g = geometry(p.sequence, a, undefined, 0)
+  // Round both edges in output space. A centered 405px picture can have
+  // unequal margins, and a 202px picture can start on an odd scanline.
+  const span = (outer: number, inner: number) =>
+    Math.round((outer + inner) / 2 + 1e-7) - Math.round((outer - inner) / 2 + 1e-7)
+  return [span(s.width, (g.w * s.width) / width), span(s.height, (g.h * s.height) / height)]
 }
 function directPlacement(p: Project, s: Settings, c: Clip, a: Asset) {
   const g = geometry(p.sequence, a, c, 0)
@@ -113,7 +166,15 @@ export function buildPlan(p: Project, settings: Settings) {
   }
   const solo = p.tracks.some((track) => track.solo)
   const base = mainTrack(p)
-  let composite = false
+  const step = frame(settings.fps)
+  const spans: CompositeRange[] = []
+  function compose(from: Tick, to: Tick, reason: Reason) {
+    // The first sample inside [from,to) and the first outside are both ceilings.
+    const startFrame = Math.ceil((Math.max(start, from) - start) / step)
+    const endFrame = Math.ceil((Math.min(end, to) - start) / step)
+    if (endFrame > startFrame) spans.push({ startFrame, endFrame, reasons: [reason] })
+  }
+  let tooManyOverlays = false
   const audio: Segment[] = [],
     video: Segment[] = [],
     overlays: Overlay[] = []
@@ -127,7 +188,9 @@ export function buildPlan(p: Project, settings: Settings) {
         endOf(clip) + clip.outgoing.duration / 2 > start &&
         endOf(clip) - clip.outgoing.duration / 2 < end
       ) {
-        composite = true
+        const cut = endOf(clip)
+        const handle = clip.outgoing.duration / 2
+        compose(cut - handle, cut + handle, 'transition')
         use(assetById(p, clip.assetId)!)
         use(assetById(p, track.clips[i + 1].assetId)!)
       }
@@ -135,7 +198,7 @@ export function buildPlan(p: Project, settings: Settings) {
         to = Math.min(end, endOf(clip))
       if (from >= to) continue
       if (clip.text) {
-        if (!track.hidden) composite = true
+        if (!track.hidden) compose(from, to, 'text')
         continue
       }
       const a = assetById(p, clip.assetId)
@@ -146,22 +209,24 @@ export function buildPlan(p: Project, settings: Settings) {
         const sourceFrame = (sourceIn * a.nominalFPS) / T
         // Fractional cuts need the PTS immediately before the boundary, which
         // cannot be obtained by simply seeking forward to a new FFmpeg input.
-        if (
-          activeEffects(clip).length ||
-          a.kind === 'image' ||
-          a.hasAlpha ||
+        if (activeEffects(clip).length) compose(from, to, 'effect')
+        else if (a.kind === 'image' || a.hasAlpha) compose(from, to, 'image')
+        else if (
           a.vfr ||
           clip.freezeAt != null ||
           clip.reverse ||
           clip.speed[0] !== clip.speed[1] ||
           Math.abs(sourceFrame - Math.round(sourceFrame)) > 0.000001 ||
-          segment.start % frame(settings.fps) !== 0
+          segment.start % step !== 0
         ) {
-          composite = true
-        } else if (track === base && !hasTransform(clip)) pushSegment(video, segment)
-        else {
+          compose(from, to, 'timing')
+        } else if (track === base && !hasTransform(clip)) {
+          const size = canvasSize(p, settings, a)
+          if (size && (!size[0] || !size[1])) compose(from, to, 'transform')
+          else pushSegment(video, size ? { ...segment, canvasSize: size } : segment)
+        } else {
           const box = directPlacement(p, settings, clip, a)
-          if (!box || segment.duration < frame(settings.fps)) composite = true
+          if (!box || segment.duration < step) compose(from, to, 'transform')
           else pushSegment(pictures, { ...segment, ...box })
         }
       }
@@ -181,19 +246,33 @@ export function buildPlan(p: Project, settings: Settings) {
       }
     }
     for (const c of lane) audio.push(c)
-    if (!composite && pictures.length <= 32) overlays.unshift(...pictures)
-    if (overlays.length > 32 || pictures.length > 32) composite = true
+    if (overlays.length + pictures.length > 32) tooManyOverlays = true
+    else overlays.unshift(...pictures)
   }
+  const ranges = unionRanges(spans)
+  const composite = tooManyOverlays || ranges.length > 0
   if (!composite && !audio.length && !video.length && !overlays.length)
     throw Error('没有可见或有声的片段，请检查轨道的隐藏与静音状态')
   const plan: Plan = {
     ...rest,
     composite,
     sources,
-    video: composite ? [] : video,
-    overlays: composite ? [] : overlays,
+    video,
+    overlays,
     audio,
-    duration: up(end - start, frame(settings.fps)),
+    duration: up(end - start, step),
   }
-  return plan
+  if (!composite) return plan
+  const count = ranges.reduce((n, r) => n + r.endFrame - r.startFrame, 0)
+  // Limit the number of concurrent decoders and filter expression size.
+  // Dense timelines should not pay for both renderers across most frames.
+  if (
+    tooManyOverlays ||
+    video.length + overlays.length > 32 ||
+    video.length + overlays.length + audio.length > 20000 ||
+    ranges.length > 64 ||
+    count * 2 > plan.duration / step
+  )
+    return fullComposite(plan)
+  return { ...plan, compositeRanges: ranges }
 }

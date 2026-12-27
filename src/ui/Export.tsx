@@ -22,6 +22,7 @@ const phases = {
   check: '检查媒体与写入权限',
   encode: '正在编码视频',
   fallback: '硬件不可用，切换软件编码',
+  retry: '局部合成不可用，正在从头合成整片',
   verify: '正在验证成片',
   cancel: '停止编码并清理临时文件',
 }
@@ -31,6 +32,7 @@ export function ExportDialog() {
     seq = p.sequence
   const request = s.exportRequest
   const initialized = useRef(false)
+  const location = useRef<HTMLInputElement>(null)
   const [path, setPath] = useState(request?.output ?? '')
   const [size, setSize] = useState('project')
   const [fps, setFps] = useState<FPS>(seq.fps[0])
@@ -53,6 +55,11 @@ export function ExportDialog() {
   const percent = progress
     ? Math.min(progress.phase === 'verify' ? 100 : 99, Math.floor((progress.done / progress.total) * 100))
     : 0
+  useEffect(() => {
+    // Keep the name of the output visible even for deep project folders.
+    const field = location.current
+    if (field && field !== document.activeElement) field.scrollLeft = field.scrollWidth
+  }, [path, job])
   useEffect(() => {
     if (request) {
       if (!initialized.current) {
@@ -126,14 +133,31 @@ export function ExportDialog() {
         <div className="form">
           <p className="note">
             已验证 {report.frames} 帧 · {(report.bytes / 1000000).toFixed(2)} MB · 用时{' '}
-            {report.seconds.toFixed(1)} 秒 · {report.encoder}
+            {report.seconds.toFixed(1)} 秒 ·{' '}
+            {report.encoder === 'h264_videotoolbox'
+              ? 'VideoToolbox 硬件编码'
+              : report.encoder === 'libx264'
+                ? 'H.264 软件编码'
+                : report.encoder}
           </p>
+          {report.compositedFrames > 0 && report.compositedFrames < report.frames && (
+            <div className="muted">
+              局部合成 {report.compositedFrames} 帧 · 直接剪接 {report.frames - report.compositedFrames} 帧
+            </div>
+          )}
+          {report.fullRetry && <div className="muted">局部合成不可用，已用整片合成完成导出</div>}
           <p className="file-path">{path}</p>
         </div>
       ) : job && progress ? (
         <div className="form">
           <div className="progress-top">
-            <span>{phases[progress.phase]}</span>
+            <span>
+              {progress.phase === 'compose' && progress.partial
+                ? '正在按区间合成和编码'
+                : progress.phase === 'compose' && progress.fullRetry
+                  ? phases.retry
+                  : phases[progress.phase]}
+            </span>
             <b>{percent}%</b>
           </div>
           <div
@@ -156,7 +180,12 @@ export function ExportDialog() {
             <span>保存位置</span>
             <div className="row">
               <input
+                ref={location}
                 aria-label="保存位置"
+                onBlur={(event) => {
+                  const field = event.currentTarget
+                  field.scrollLeft = field.scrollWidth
+                }}
                 value={path}
                 onChange={(e) => setPath(e.target.value)}
                 onFocus={(e) => e.target.select()}

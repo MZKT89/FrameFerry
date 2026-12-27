@@ -2,7 +2,8 @@ import { createProgram } from './program'
 import shader from './nv12.glsl?raw'
 
 export class PackingUnavailable extends Error {}
-export const canPack = (w: number, h: number) => w % 4 === 0 && h % 2 === 0 && h * 1.5 <= 4096
+const maxRows = 4096
+export const canPack = (w: number, h: number) => w % 4 === 0 && h % 2 === 0 && h * 1.5 <= maxRows
 
 /** Offscreen export only. No change to the interactive canvas or picker. */
 export class Nv12Surface {

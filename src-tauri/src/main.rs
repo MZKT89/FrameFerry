@@ -16,16 +16,46 @@ use tauri::{Emitter, Manager};
 
 fn main() {
     let launch = cli::launch();
+    let background = launch.0.as_ref().is_some_and(|r| r.background);
+    let mut context = tauri::generate_context!();
+    if background {
+        // Apply before creating the window, so the first show can't briefly
+        // become key or cover the user's foreground application.
+        for window in &mut context.config_mut().app.windows {
+            window.focus = false;
+            window.focusable = false;
+            window.always_on_bottom = true;
+            window.skip_taskbar = true;
+            window.background_throttling =
+                Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+        }
+    }
     // In particular on macOS, presenting the window before Wry attaches
     // its WebView can race the initial AppKit appearance pass. Queue the
     // first show on the event loop only once the document has loaded.
     let (loaded, ready) = std::sync::mpsc::sync_channel(1);
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(!background);
+    builder
         .manage(launch)
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            if background {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
             let window = app
                 .get_webview_window("main")
                 .ok_or("工作台窗口初始化失败")?;
+            if background {
+                #[cfg(target_os = "macos")]
+                window.set_ignore_cursor_events(true)?;
+                window.on_window_event(|event| {
+                    if matches!(event, tauri::WindowEvent::Focused(true)) {
+                        eprintln!("FrameFerry unexpected background focus");
+                    }
+                });
+            }
             std::thread::Builder::new()
                 .name("editor-startup".into())
                 .spawn(move || {
@@ -39,7 +69,9 @@ fn main() {
                         eprintln!("无法显示工作台窗口");
                         return;
                     }
-                    let _ = window.set_focus();
+                    if !background {
+                        let _ = window.set_focus();
+                    }
                     if slow && ready.recv().is_ok() {
                         let _ = window.set_title("帧渡 FrameFerry");
                     }
@@ -90,7 +122,7 @@ fn main() {
             export::cancel_job,
             export::show_movie
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("FrameFerry 无法初始化本机工作台")
         .run(|app, event| match event {
             #[cfg(target_os = "macos")]

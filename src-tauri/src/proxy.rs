@@ -56,6 +56,17 @@ struct Receipt {
     bytes: u64,
     hash: String,
     access: u64,
+    // Older caches used the same edition before every proxy was normalized
+    // to limited-range BT.709. Missing metadata requires a one-time probe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sdr709: Option<bool>,
+}
+fn compatible(stream: &serde_json::Value) -> bool {
+    stream["codec_name"] == "h264"
+        && stream["color_space"] == "bt709"
+        && stream["color_range"] == "tv"
+        && stream["color_primaries"] == "bt709"
+        && stream["color_transfer"] == "bt709"
 }
 #[derive(Serialize)]
 pub struct Preview {
@@ -78,6 +89,23 @@ impl Receipt {
         let path = self.path(root);
         !path.is_symlink()
             && fingerprint(&path).is_ok_and(|(size, _, key)| size == self.bytes && key == self.hash)
+    }
+    fn activate(&mut self, root: &Path) -> Fallible<()> {
+        let mut changed = false;
+        if self.sdr709.is_none() {
+            if let Ok(info) = metadata(&self.path(root)) {
+                self.sdr709 = Some(compatible(&info["streams"][0]));
+                changed = true;
+            }
+        }
+        if self.sdr709 == Some(true) && now().saturating_sub(self.access) > 60000 {
+            self.access = now();
+            changed = true;
+        }
+        if changed {
+            self.save(root)?;
+        }
+        Ok(())
     }
     fn remove(&self, root: &Path) -> Fallible<()> {
         if !self.valid(root) {
@@ -143,9 +171,13 @@ fn trim(root: &Path, mut entries: Vec<Receipt>, limit: u64) -> Fallible<Vec<Rece
 }
 fn authorize(app: &AppHandle, folder: &Path, r: Receipt) -> Fallible<Preview> {
     let path = r.path(folder);
-    app.asset_protocol_scope()
-        .allow_file(&path)
-        .map_err(|_| "代理文件无法授权")?;
+    // Keep stale entries in the budget and cleanup catalog, but never pass
+    // an unverified color interpretation to the preview decoder.
+    if r.sdr709 == Some(true) {
+        app.asset_protocol_scope()
+            .allow_file(&path)
+            .map_err(|_| "代理文件无法授权")?;
+    }
     Ok(Preview { path, receipt: r })
 }
 #[tauri::command]
@@ -159,9 +191,8 @@ pub async fn preview_catalog(
         let _lock = CACHE.lock().map_err(|_| "代理索引繁忙")?;
         let mut entries = records(&root)?;
         for r in &mut entries {
-            if active.contains(&r.asset) && now().saturating_sub(r.access) > 60000 {
-                r.access = now();
-                r.save(&root)?;
+            if active.contains(&r.asset) && limit != Some(0) {
+                r.activate(&root)?;
             }
         }
         if let Some(bytes) = limit {
@@ -316,6 +347,9 @@ fn render(
     {
         return Err("代理的帧数或时间戳不完整，已保留原片预览".into());
     }
+    if !compatible(stream) {
+        return Err("代理色彩标记不完整，已保留原片预览".into());
+    }
     if stop.load(Ordering::SeqCst) {
         return Err(CANCELLED.into());
     }
@@ -324,6 +358,7 @@ fn render(
     }
     let receipt = Receipt {
         edition: EDITION,
+        sdr709: Some(true),
         token: Uuid::new_v4().to_string(),
         asset,
         edge,
@@ -418,6 +453,33 @@ mod tests {
         })
         .unwrap();
         assert_eq!((first.width, first.height), (640, 360));
+        assert_eq!(first.sdr709, Some(true));
+        // Reopen a receipt written before the color contract was recorded.
+        // A properly tagged existing proxy must not be regenerated.
+        let mut legacy = first.clone();
+        legacy.sdr709 = None;
+        legacy.save(&dir).unwrap();
+        let mut existing = records(&dir).unwrap().pop().unwrap();
+        assert_eq!(existing.sdr709, None);
+        existing.activate(&dir).unwrap();
+        assert_eq!(existing.sdr709, Some(true));
+        assert_eq!(records(&dir).unwrap()[0].sdr709, Some(true));
+        assert!(first.valid(&dir));
+        // A legacy untagged copy remains accounted for, but is unusable
+        // for display. Never change or remove the input while checking it.
+        legacy.token = Uuid::new_v4().to_string();
+        fs::copy(&path, legacy.path(&dir)).unwrap();
+        (legacy.bytes, _, legacy.hash) = fingerprint(&legacy.path(&dir)).unwrap();
+        legacy.save(&dir).unwrap();
+        legacy.activate(&dir).unwrap();
+        assert_eq!(legacy.sdr709, Some(false));
+        assert!(legacy.valid(&dir));
+        assert!(records(&dir)
+            .unwrap()
+            .iter()
+            .any(|r| r.sdr709 == Some(false)));
+        legacy.remove(&dir).unwrap();
+        assert_eq!(fingerprint(&path).unwrap().2, first.asset);
         assert!(reports.iter().any(|s| s == "verify"));
         assert_eq!(
             metadata(&first.path(&dir)).unwrap()["streams"][0]["nb_frames"],

@@ -1,5 +1,6 @@
 import { finishExportRequest, type ExportRequest } from './adapters/export'
 import { previews } from './adapters/preview'
+import { clearAnalysis } from './adapters/analysis'
 import type { Layout } from './core/reframe'
 import { applyLayout } from './render/reframe'
 import { reconcileTransitions } from './core/transitions'
@@ -181,7 +182,11 @@ class Editor {
     )
   }
   history = new History()
-  readonly deck = new Transport(this.state.project)
+  readonly deck = new Transport(
+    this.state.project,
+    () => !this.s.modal && !this.s.exportRequest && !this.s.busy,
+    previews.s.quality,
+  )
   get s() {
     return this.state
   }
@@ -231,12 +236,10 @@ class Editor {
           return
         }
       }
-      this.deck.quality = previews.s.quality
       let last = previews.s
       previews.subscribe(() => {
         const current = previews.s
-        const refresh =
-          current.quality !== last.quality ||
+        const sourceChanged =
           current.enabled !== last.enabled ||
           current.edge !== last.edge ||
           (current.entries !== last.entries &&
@@ -250,8 +253,9 @@ class Editor {
                 .map((v) => v.token)
                 .sort()
                 .join())
+        const refresh = sourceChanged || current.quality !== last.quality
         last = current
-        if (refresh && !this.deck.playing) void this.deck.refreshPreview(current.quality)
+        if (refresh) this.deck.applyPreview(current.quality, sourceChanged)
       })
       void previews.refresh().catch(() => {})
       void this.drafts(true)
@@ -752,6 +756,7 @@ class Editor {
         try {
           if (result.status === 'rejected') throw result.reason
           const { asset, resource } = result.value
+          if (asset.channels) this.deck.sound.prepareClock()
           const duplicate = [...this.p.assets, ...added].find(
             (a) => a.uri === asset.uri && a.fingerprint === asset.fingerprint,
           )
@@ -809,6 +814,7 @@ class Editor {
     this.gesture = undefined
     this.deck.reset()
     clearTextCache()
+    clearAnalysis()
     this.recovery.reload(recoveryKey)
     io.clearBindings()
     previews.sourceList(p.assets)
@@ -928,6 +934,7 @@ class Editor {
         const a = assets[index]
         if (result.status === 'fulfilled' && result.value.asset.fingerprint === a.fingerprint) {
           io.bind(a, result.value.resource)
+          if (!keepBusy && a.channels) this.deck.sound.prepareClock()
         } else {
           missing++
           io.bind(a, {

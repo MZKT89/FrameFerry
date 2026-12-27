@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Volume2, VolumeX, Music2, RotateCcw, Undo2, Headphones } from 'lucide-react'
-import { editor as E, useEditor, useDeck } from '../editor'
+import { editor as E, useEditor } from '../editor'
 import { type Clip, type Track } from '../core/project'
 import { setFade, type Fade, resetProperty } from '../core/animation'
 import { T, seconds, ticks, clamp } from '../core/time'
@@ -13,7 +13,7 @@ import './mixer.css'
 const percent = (dB: number) => clamp(((dB + 60) * 100) / 60, 0, 100) + '%'
 function PeakMeter() {
   const panel = useRef<HTMLDivElement>(null)
-  const { playing } = useDeck()
+  const playing = useSyncExternalStore(E.deck.subscribe, () => E.deck.playing)
   useEffect(() => {
     const sides = Array.from(panel.current!.querySelectorAll<HTMLElement>('.peak-channel'))
     let frame = 0,

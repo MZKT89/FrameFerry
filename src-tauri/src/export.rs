@@ -22,6 +22,8 @@ use std::{
 };
 use tauri::{ipc::Channel, AppHandle, Manager, State};
 use uuid::Uuid;
+mod ranges;
+use ranges::CompositeRange;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +39,8 @@ pub struct Segment {
     pub start: i64,
     pub duration: i64,
     pub source_in: i64,
+    #[serde(default)]
+    pub canvas_size: Option<[u32; 2]>,
     #[serde(default)]
     pub mix: Option<crate::mix::Mix>,
     #[serde(default)]
@@ -70,6 +74,8 @@ pub struct Plan {
     #[serde(default)]
     pub composite: bool,
     #[serde(default)]
+    pub composite_ranges: Vec<CompositeRange>,
+    #[serde(default)]
     pub nv12: bool,
 }
 #[derive(Clone, Debug, Serialize)]
@@ -83,10 +89,12 @@ pub struct Progress {
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub frames: i64,
+    pub composited_frames: i64,
     pub bytes: u64,
     pub seconds: f64,
     pub encoder: String,
 }
+
 #[derive(Clone)]
 pub struct Job {
     pub cancel: Arc<AtomicBool>,
@@ -107,6 +115,10 @@ impl Jobs {
     }
 }
 pub const CANCELLED: &str = "已取消导出";
+// Internal instruction to the export adapter. A retry uses a new process and
+// temporary file and repeats all source and target revision checks.
+const RETRY_FULL: &str = "retry-full-composite";
+const FRAME_TIMEOUT: &str = "等待合成帧超时，已取消并清理本次导出";
 fn check(cancel: &AtomicBool) -> Fallible<()> {
     if cancel.load(Ordering::SeqCst) {
         Err(CANCELLED.into())
@@ -159,8 +171,8 @@ impl Plan {
         if self.video.len() + self.audio.len() + self.overlays.len() > 20000 {
             return Err("片段超出当前处理上限，请分段导出".into());
         }
+        self.validate_ranges()?;
         if self.overlays.len() > 32
-            || (self.composite && !self.overlays.is_empty())
             || self.overlays.iter().any(|o| {
                 !(-16384..=16384).contains(&o.x)
                     || !(-16384..=16384).contains(&o.y)
@@ -219,7 +231,7 @@ impl Plan {
             .chain(self.overlays.iter().map(|o| &o.clip))
             .map(|c| c.source)
             .collect();
-        let mut filters = vec![String::new(); self.sources.len()];
+        let mut matrices = vec![String::new(); self.sources.len()];
         for (index, source) in self.sources.iter().enumerate() {
             let path = media_file(&source.path)?;
             if path == real_target || same_file(&path, target) {
@@ -229,9 +241,8 @@ impl Plan {
             if digest != source.fingerprint {
                 return Err("素材在导出前已发生变化，请先重新链接".into());
             }
-            if !self.composite && pictures.contains(&index) {
-                let matrix = crate::engine::video_matrix(&path, modified, &digest)?;
-                filters[index] = normalize_video(&matrix);
+            if pictures.contains(&index) {
+                matrices[index] = crate::engine::video_matrix(&path, modified, &digest)?;
             }
         }
         if target.exists() && !replace {
@@ -245,7 +256,7 @@ impl Plan {
         if available < need + need / 10 + 4_194_304 {
             return Err("目标空间不足，请释放空间、降低码率或更换磁盘".into());
         }
-        Ok(filters)
+        Ok(matrices)
     }
 }
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -315,11 +326,14 @@ fn compile(
             "-i",
             "pipe:0",
         ]);
+        let dest = if p.mixed() { "[patches]" } else { "[outv]" };
         filters.push(format!(
-            "[0:v:0]{convert}format=yuv420p,setsar=1,settb=1/{fps},setpts=N[outv]"
+            "[0:v:0]{convert}format=yuv420p,setsar=1,settb=1/{fps},setpts=N{dest}"
         ));
         input_index = 1;
-    } else {
+    }
+    if !p.composite || p.mixed() {
+        let direct = if p.mixed() { "[direct]" } else { "[outv]" };
         for c in &p.video {
             let start = until_frame(c.start, fps);
             let end = until_frame(c.start + c.duration, fps);
@@ -333,16 +347,16 @@ fn compile(
             black(&mut filters, &mut streams, p, start - previous);
             add_input(cmd, &p.sources[c.source], c, true);
             let label = format!("[v{input_index}]");
-            let normalize = &colors[c.source];
+            let fit = p.fit_picture(c, &colors[c.source]);
             filters.push(format!(
-            "[{input_index}:V:0]setpts=PTS-STARTPTS,fps={fps}:start_time=0:round=up,scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos:out_range=tv,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p,{normalize},tpad=stop_mode=clone:stop_duration=1,trim=end_frame={count},settb=1/{fps},setpts=N{label}"));
+            "[{input_index}:V:0]setpts=PTS-STARTPTS,fps={fps}:start_time=0:round=up,{fit},tpad=stop_mode=clone:stop_duration=1,trim=end_frame={count},settb=1/{fps},setpts=N{label}"));
             streams.push(label);
             previous = end;
             input_index += 1;
         }
         black(&mut filters, &mut streams, p, frames - previous);
         let mut base = if p.overlays.is_empty() {
-            "[outv]".to_string()
+            direct.to_string()
         } else {
             "[base]".to_string()
         };
@@ -362,17 +376,20 @@ fn compile(
             add_input(cmd, &p.sources[c.source], c, true);
             let layer = format!("[picture{n}]");
             let dest = if n + 1 == p.overlays.len() {
-                "[outv]".to_string()
+                direct.to_string()
             } else {
                 format!("[over{n}]")
             };
             let (w, h, x, y) = (overlay.width, overlay.height, overlay.x, overlay.y);
-            let normalize = &colors[c.source];
+            let normalize = normalize_video(&colors[c.source]);
             let count = stop - start;
             filters.push(format!("[{input_index}:V:0]setpts=PTS-STARTPTS,fps={fps}:start_time=0:round=up,scale={w}:{h}:flags=bilinear:out_range=tv,setsar=1,format=yuv420p,{normalize},tpad=stop_mode=clone:stop_duration=1,trim=end_frame={count},settb=1/{fps},setpts=N+{start}{layer}"));
             filters.push(format!("{base}{layer}overlay=x={x}:y={y}:eof_action=pass:repeatlast=0:enable='between(n,{start},{})',settb=1/{fps},setpts=N{dest}",stop-1));
             base = dest;
             input_index += 1;
+        }
+        if p.mixed() {
+            p.interleave(&mut filters);
         }
     }
     let mut audio = Vec::new();
@@ -482,13 +499,13 @@ pub fn run_progress(
     cancel: &AtomicBool,
     total: i64,
     report: &impl Fn(Progress),
-    stream: Option<&Port>,
+    stream: Option<(&Port, &Plan)>,
 ) -> Fallible<()> {
     check(cancel)?;
     let mut child = cmd
         .spawn()
         .map_err(|_| "无法启动 FFmpeg，请检查工具路径与时间线复杂度")?;
-    if let Some(port) = stream {
+    if let Some((port, _)) = stream {
         port.lock()
             .map_err(|_| "编码输入不可用")?
             .open(child.stdin.take().ok_or("无法连接合成器")?);
@@ -522,9 +539,20 @@ pub fn run_progress(
         }
         recent
     });
+    let mixed = stream.is_some_and(|(_, p)| p.mixed());
     let mut expired = false;
+    let mut last_output = Instant::now();
+    let mut last_done = -1;
     let status = loop {
-        if stream.is_some_and(|port| port.try_lock().is_ok_and(|pipe| pipe.expired())) {
+        // A sparse input can be idle or blocked on stdin while FFmpeg encodes
+        // minutes of direct footage. Track the output clock across these gaps.
+        if stream.is_some_and(|(port, _)| {
+            if mixed {
+                last_output.elapsed() > Duration::from_secs(100)
+            } else {
+                port.try_lock().is_ok_and(|pipe| pipe.expired())
+            }
+        }) {
             expired = true;
         }
         if expired || cancel.load(Ordering::SeqCst) {
@@ -534,9 +562,11 @@ pub fn run_progress(
         }
         while let Ok(us) = rx.try_recv() {
             let done = (us.saturating_mul(T) / 1_000_000).clamp(0, total);
-            if stream.is_none() {
+            if (stream.is_none() || mixed) && done > last_done {
+                last_output = Instant::now();
+                last_done = done;
                 report(Progress {
-                    phase: "encode".into(),
+                    phase: if mixed { "compose" } else { "encode" }.into(),
                     done,
                     total,
                 });
@@ -556,7 +586,10 @@ pub fn run_progress(
     let message = err.join().unwrap_or_default();
     check(cancel)?;
     if expired {
-        return Err("等待合成帧超时，已取消并清理本次导出".into());
+        if mixed {
+            return Err(RETRY_FULL.into());
+        }
+        return Err(FRAME_TIMEOUT.into());
     }
     if !status.is_some_and(|v| v.success()) {
         #[cfg(test)]
@@ -567,6 +600,8 @@ pub fn run_progress(
             "本机缺少所选编码器，尝试软件编码或更换 FFmpeg"
         } else if message.contains("Permission denied") {
             "无目标写入权限，请更换目录"
+        } else if mixed {
+            RETRY_FULL
         } else if message.contains("No such filter") {
             "FFmpeg 缺少所需的滤镜，请使用完整构建"
         } else if message.contains("Invalid data") || message.contains("decoding") {
@@ -710,7 +745,13 @@ fn render(
     let encode = |name: &str| -> Fallible<()> {
         let mut cmd = command("ffmpeg")?;
         compile(&mut cmd, p, &colors, &temp.0, name)?;
-        run_progress(&mut cmd, cancel, p.duration, &report, stream)
+        run_progress(
+            &mut cmd,
+            cancel,
+            p.duration,
+            &report,
+            stream.map(|port| (port, p)),
+        )
     };
     let mut encoder = if p.hardware {
         "h264_videotoolbox"
@@ -730,17 +771,31 @@ fn render(
         encode(encoder)?;
     }
     check(cancel)?;
+    let composited_frames = match stream {
+        Some(pipe) => pipe.lock().map_err(|_| "编码输入不可用")?.delivered(),
+        None => 0,
+    };
+    if composited_frames != p.pipe_frames() {
+        if p.mixed() {
+            return Err(RETRY_FULL.into());
+        }
+        return Err("合成画面数量不符，未替换目标文件".into());
+    }
     report(Progress {
         phase: "verify".into(),
         done: p.duration,
         total: p.duration,
     });
-    validate_movie(&temp.0, p)?;
+    if let Err(error) = validate_movie(&temp.0, p) {
+        check(cancel)?;
+        return Err(if p.mixed() { RETRY_FULL.into() } else { error });
+    }
     check(cancel)?;
     let bytes = temp.0.metadata().map_err(|_| "无法读取成片")?.len();
     finish(&temp.0, target, confirmed)?;
     Ok(Report {
         frames: p.frames(),
+        composited_frames,
         bytes,
         seconds: now.elapsed().as_secs_f64(),
         encoder: encoder.into(),
@@ -769,9 +824,15 @@ pub async fn render_movie(
         }
     }
     plan.validate()?;
-    let stream = plan
-        .composite
-        .then(|| FramePipe::new(plan.width, plan.height, plan.frames(), plan.nv12, automated));
+    let stream = plan.composite.then(|| {
+        FramePipe::new(
+            plan.width,
+            plan.height,
+            plan.pipe_frames(),
+            plan.nv12,
+            automated && !plan.mixed(),
+        )
+    });
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let mut running = jobs.running.lock().map_err(|_| "导出队列忙")?;
@@ -812,7 +873,16 @@ pub async fn render_movie(
         .lock()
         .map_err(|_| "导出队列错误")?
         .remove(&job_id);
-    let report = result.map_err(|_| "导出任务异常结束")??;
+    let completed = result.map_err(|_| "导出任务异常结束")?;
+    // A stalled WebView may never acknowledge the last frame or complete
+    // its JS finally block. The encoder has exited, the transaction has
+    // dropped its temporary file and the job has been removed. Only this
+    // terminal timeout ends a CLI run here. Retryable errors, partial
+    // passes and the interactive editor still return to the caller.
+    if automated && matches!(&completed, Err(message) if message == FRAME_TIMEOUT) {
+        crate::cli::finish_export_request(app.clone(), launch, Some(FRAME_TIMEOUT.into()))?;
+    }
+    let report = completed?;
     jobs.completed
         .lock()
         .map_err(|_| "无法记录成片")?
@@ -896,6 +966,7 @@ mod tests {
             .collect();
         let clips = vec![
             Segment {
+                canvas_size: None,
                 mix: None,
                 tempo: None,
                 source: 0,
@@ -904,6 +975,7 @@ mod tests {
                 source_in: T,
             },
             Segment {
+                canvas_size: None,
                 mix: None,
                 tempo: None,
                 source: 1,
@@ -924,24 +996,103 @@ mod tests {
             audio: clips,
             hardware: false,
             composite: false,
+            composite_ranges: vec![],
             nv12: false,
         }
     }
     #[test]
+    fn mixed_canvas_padding_preserves_odd_edges() {
+        let mut p = fixture_plan();
+        p.width = 360;
+        p.height = 640;
+        p.video[0].canvas_size = Some([360, 202]);
+        assert!(p
+            .fit_picture(&p.video[0], "bt470bg")
+            .contains("force_original_aspect_ratio"));
+        p.composite = true;
+        p.composite_ranges = vec![CompositeRange {
+            start_frame: 30,
+            end_frame: 60,
+        }];
+        p.validate().unwrap();
+        assert!(p
+            .fit_picture(&p.video[0], "bt470bg")
+            .contains("format=yuv444p,pad=360:640:0:219"));
+        assert!(p
+            .fit_picture(&p.video[0], "bt470bg")
+            .ends_with(":format=yuv444p,format=yuv420p"));
+        p.width = 1280;
+        p.height = 720;
+        p.video[0].canvas_size = Some([405, 720]);
+        p.validate().unwrap();
+        assert!(p
+            .fit_picture(&p.video[0], "bt470bg")
+            .contains("format=yuv444p,pad=1280:720:438:0"));
+        for invalid in [[0, 720], [405, 719], [1281, 720], [405, 721]] {
+            p.video[0].canvas_size = Some(invalid);
+            assert!(p.validate().is_err());
+        }
+    }
+    #[test]
+    fn compact_ranges_must_be_ordered_and_bounded() {
+        let mut p = fixture_plan();
+        let range = |start_frame, end_frame| CompositeRange {
+            start_frame,
+            end_frame,
+        };
+        assert_eq!(p.pipe_frames(), 0);
+        p.composite_ranges = vec![range(0, 1), range(88, 92), range(179, 180)];
+        assert!(p.validate().is_err());
+        p.composite = true;
+        p.validate().unwrap();
+        assert_eq!(p.frames(), 180);
+        assert_eq!(p.pipe_frames(), 6);
+        let mut filters = vec![];
+        p.interleave(&mut filters);
+        assert!(filters[0].contains("between(n,0,0)+between(n,88,91)+between(n,179,179)"));
+        assert!(filters[1].contains("N+87*gte(N,1)+87*gte(N,5)"));
+        for invalid in [
+            vec![range(-1, 1)],
+            vec![range(12, 12)],
+            vec![range(184, 182)],
+            vec![range(179, 181)],
+            vec![range(9, 12), range(1, 4)],
+            vec![range(1, 3), range(2, 4)],
+            vec![range(1, 3), range(3, 4)],
+            vec![range(0, 91)],
+            (0..65).map(|n| range(2 * n, 2 * n + 1)).collect(),
+        ] {
+            p.composite_ranges = invalid;
+            assert!(p.validate().is_err(), "{:?}", p.composite_ranges);
+        }
+        p.composite_ranges = vec![range(1, 91)];
+        p.validate().unwrap();
+        p.video.resize(33, p.video[0].clone());
+        assert!(p.validate().is_err());
+        p.composite_ranges.clear();
+        assert!(p.validate().is_err());
+        p.video.clear();
+        p.validate().unwrap();
+        assert_eq!(p.pipe_frames(), p.frames());
+    }
+    #[test]
     fn real_encode_and_source_protection() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../artifacts/checks");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.build/test");
         fs::create_dir_all(&dir).unwrap();
+        let dir = dir.join(format!("engine-cut-{}", Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
         let p = fixture_plan();
         assert!(p
             .validate_paths(&p.sources[0].path, true, u64::MAX)
             .unwrap_err()
             .contains("源素材"));
-        let target = dir.join(format!("engine-cut-{}.mp4", Uuid::new_v4()));
+        let target = dir.join("cut.mp4");
         assert!(p
             .validate_paths(&target, true, 24)
             .unwrap_err()
             .contains("空间不足"));
         let r = render(&p, &target, None, &AtomicBool::new(false), |_| {}, None).unwrap();
+        let encoded = output_revision(&target).unwrap().unwrap();
         assert_eq!(r.frames, 180);
         assert!(r.bytes > 10000);
         assert!(p.validate_paths(&target, false, u64::MAX).is_err());
@@ -949,6 +1100,9 @@ mod tests {
             render(&p, &target, None, &AtomicBool::new(true), |_| {}, None).unwrap_err(),
             CANCELLED
         );
+        assert_eq!(output_revision(&target).unwrap(), Some(encoded));
+        fs::remove_file(target).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
     #[test]
     fn identity_and_external_changes_are_protected() {

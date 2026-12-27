@@ -16,6 +16,7 @@
 | Tauri API、CLI | 2.13.0 | MIT 或 Apache-2.0，桌面桥接与打包 |
 | Tauri plugin-dialog 前端 | 2.9.0 | MIT 或 Apache-2.0，本地选择和确认 |
 | Tauri、tauri-build、tauri-plugin-dialog | 见 Cargo.lock 与逐包清单 | Rust 宿主与系统对话框 |
+| Tokio | 1.54.2 | MIT，在 Tauri 多线程运行时内借用合成画面并向编码器写入 |
 | serde、serde_json、sha2、uuid、base64、fs2、same-file | 见 Cargo.lock 与逐包清单 | 数据校验与保存、指纹、任务标识、传输、磁盘检查与硬链接识别 |
 | Immer、Zod | 10.2.0、4.6.7 | MIT，事务历史和工程结构 |
 | MP4Box.js | 2.6.0 | BSD-3-Clause，压缩视频索引 |

@@ -10,7 +10,8 @@ use std::{
 use tauri::{AppHandle, State};
 
 const HELP: &str = "帧渡 FrameFerry\n\
-用法  frameferry --export <工程.fferry> <新文件.mp4> [--hardware] [--bitrate kbps]\n\
+用法  frameferry --export <工程.fferry> <新文件.mp4> [--hardware] [--bitrate kbps] [--background]\n\
+使用 --background 可将导出窗口置底，避免打断其他窗口的操作。\n\
 导出完整时间线，沿用工程画幅和帧率。视频码率范围为 300 到 150000 kbps。\n\
 需要本机图形会话。目标若已存在将安全退出。";
 
@@ -19,6 +20,8 @@ pub struct Request {
     project: PathBuf,
     pub output: PathBuf,
     hardware: bool,
+    #[serde(skip)]
+    pub background: bool,
     bitrate: Option<u32>,
 }
 
@@ -36,10 +39,12 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Fallible<Option<Request>> 
         return Err("请输入 .fferry 工程和 .mp4 目标".into());
     }
     let mut hardware = false;
+    let mut background = false;
     let mut bitrate = None;
     while let Some(flag) = args.next() {
         match flag.to_str() {
             Some("--hardware") if !hardware => hardware = true,
+            Some("--background") if !background => background = true,
             Some("--bitrate") if bitrate.is_none() => {
                 let value = args
                     .next()
@@ -56,6 +61,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Fallible<Option<Request>> 
         project: absolute(&source)?,
         output: absolute(&output)?,
         hardware,
+        background,
         bitrate,
     }))
 }
@@ -148,6 +154,13 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(request.bitrate, Some(12500));
+        assert!(!request.background);
+        assert!(
+            job("--export 一.fferry 二.mp4 --background")
+                .unwrap()
+                .unwrap()
+                .background
+        );
         assert!(request.hardware && request.project.is_absolute() && request.output.is_absolute());
         assert_eq!(
             job("--export 片.FFERRY 片.MP4").unwrap().unwrap().bitrate,
@@ -163,6 +176,7 @@ mod tests {
             "--export 一.fferry 二.mp4 --replace",
             "--export 一.fferry 二.mp4 --bitrate 100",
             "--export 一.fferry 二.mp4 --hardware --hardware",
+            "--export 一.fferry 二.mp4 --background --background",
             "--export 一.fferry 二.mp4 --bitrate",
         ] {
             assert!(job(flags).is_err());
@@ -173,6 +187,7 @@ mod tests {
             project: root.join("保留.fferry"),
             output: root.join("勿动.mp4"),
             hardware: false,
+            background: false,
             bitrate: None,
         };
         assert!(validate(&request).is_err());

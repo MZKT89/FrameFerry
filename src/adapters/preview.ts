@@ -1,3 +1,4 @@
+import { resolutions, type Quality } from '../playback/quality'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { useSyncExternalStore } from 'react'
 import { type Asset, id } from '../core/project'
@@ -13,15 +14,16 @@ export interface Preview {
   height: number
   bytes: number
   hash: string
+  sdr709?: boolean
 }
 export const MIB = 1024 * 1024
 const storageKey = 'frameferry.preview.v1'
-export const qualities = [1080, 720, 540, 360] as const
+export const qualities = resolutions
 export const proxySizes = [360, 540, 720] as const
 export const budgets = [256, 512, 1024, 2048, 4096, 8192, 16384] as const
 interface Options {
   enabled: boolean
-  quality: number
+  quality: Quality
   edge: number
   budget: number
 }
@@ -32,11 +34,11 @@ interface State extends Options {
   invalidated?: string
 }
 function settings(): Options {
-  const base = { enabled: true, quality: 1080, edge: 360, budget: 2048 }
+  const base: Options = { enabled: true, quality: 1080, edge: 360, budget: 2048 }
   try {
     const p = JSON.parse(localStorage.getItem(storageKey) ?? '{}')
     if (typeof p.enabled === 'boolean') base.enabled = p.enabled
-    if (qualities.includes(p.quality)) base.quality = p.quality
+    if (p.quality === 'auto' || qualities.includes(p.quality)) base.quality = p.quality
     if (proxySizes.includes(p.edge)) base.edge = p.edge
     if (budgets.includes(p.budget)) base.budget = p.budget
   } catch {
@@ -66,7 +68,8 @@ class PreviewStore {
     this.state = { ...this.state, ...delta }
     if ('entries' in delta || 'edge' in delta) {
       this.matches = new Map()
-      for (const r of this.state.entries) if (r.edge === this.state.edge) this.matches.set(r.asset, r)
+      for (const r of this.state.entries)
+        if (r.sdr709 && r.edge === this.state.edge) this.matches.set(r.asset, r)
     }
     this.listeners.forEach((fn) => fn())
   }

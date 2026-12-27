@@ -1,5 +1,7 @@
-import { readPlanes, type YuvImage } from '../render/yuv'
+import { readPlanes, type PlaneBuffers, type YuvImage } from '../render/yuv'
+import { FrameCache } from './frame-cache'
 import { AvcReader } from './avc'
+import { NextFrames } from './ahead'
 import { activeEffects } from '../core/effects'
 import { previews } from '../adapters/preview'
 import { textRaster } from '../render/text'
@@ -7,7 +9,7 @@ import { invoke } from '@tauri-apps/api/core'
 import type { RawFrame } from '../render/compositor'
 import { desktop, disposeVideo, makeVideo, resources, waitEvent } from '../adapters/media'
 import type { Layer } from '../render/evaluate'
-import { seconds } from '../core/time'
+import { seconds, T } from '../core/time'
 
 /** WebKit may emit seeked before the new frame becomes available and it
  * only emits loadeddata once per resource. Re-check readiness on every signal. */
@@ -62,6 +64,8 @@ function seekFrame(el: HTMLVideoElement, t: number, signal: AbortSignal) {
     }
   })
 }
+const avcVideo = (a: Layer['asset']) =>
+  a.kind === 'video' && a.codec === 'h264' && !a.rotation && !a.hasAlpha && /\.(mp4|mov|m4v)$/i.test(a.uri)
 interface Slot {
   url: string
   el: HTMLVideoElement | HTMLImageElement
@@ -72,21 +76,16 @@ interface Slot {
   playing?: boolean
 }
 export class MediaPool {
-  constructor(private preview = false) {}
+  constructor(
+    private preview = false,
+    private planeBuffers?: PlaneBuffers,
+  ) {
+    this.cache = preview ? new FrameCache(32 * 1024 ** 2, 12) : new FrameCache(48 * 1024 ** 2, 3)
+  }
   quality = 1080
   private avc = new Map<string, AvcReader>()
   private rejected = new Set<string>()
-  diagnostics = { decoded: 0, fallback: 0, reason: '', format: '', colors: '' }
-  private async readAvc(
-    key: string,
-    path: string,
-    bytes: number,
-    width: number,
-    height: number,
-    layer: Layer,
-    playing: boolean,
-    signal: AbortSignal,
-  ) {
+  private readerFor(key: string, path: string, bytes: number, width: number, height: number, layer: Layer) {
     if (this.rejected.has(key)) return
     let reader = this.avc.get(key)
     if (reader) this.avc.delete(key)
@@ -104,48 +103,84 @@ export class MediaPool {
       old.close()
       this.avc.delete(key)
     }
+    return reader
+  }
+  private ahead = new NextFrames((image) => this.planeBuffers?.recycle(image))
+  prepare(layers: Layer[], playing = false, following: Layer[] = []) {
+    if (!desktop || !this.preview) return
+    this.ahead.retain(layers)
+    this.prefetch(layers, playing, false)
+    if (following.length) this.prefetch(following, playing, true)
+  }
+  private prefetch(layers: Layer[], playing: boolean, following: boolean) {
+    for (const layer of layers) {
+      const a = layer.asset
+      if (a.kind !== 'video' || layer.rate <= 0 || !resources.get(a.id)?.url) continue
+      const proxy = previews.selected(a)
+      const key = proxy?.token ?? a.fingerprint
+      const { width, height, bytes } = proxy ?? a
+      if (
+        (!proxy && !avcVideo(a)) ||
+        width * height > 1920 * 1080 ||
+        this.rejected.has(key) ||
+        (playing && !this.avc.has(key))
+      )
+        continue
+      this.ahead.add(
+        layer,
+        (signal) =>
+          this.readAvc(key, proxy?.path ?? a.uri, bytes, width, height, layer, playing, signal, true),
+        following,
+        proxy?.token,
+      )
+    }
+  }
+  private async readAvc(
+    key: string,
+    path: string,
+    bytes: number,
+    width: number,
+    height: number,
+    layer: Layer,
+    playing: boolean,
+    signal: AbortSignal,
+    speculative = false,
+  ) {
+    const reader = this.readerFor(key, path, bytes, width, height, layer)
+    if (!reader) return
     try {
       const picture = await reader.frame(layer.sourceTime, playing, layer.rate < 0, signal, layer.id)
-      const a = layer.asset
-      this.diagnostics.format = picture.format ?? 'unknown'
-      if (a.kind === 'video' && key === a.fingerprint) {
-        try {
-          // VideoToolbox can expand limited H.264 into full-range I420.
-          // Use the decoded plane range, retaining the source matrix when
-          // the platform guesses BT.709 for an untagged BT.601 source.
-          const range = picture.colorSpace?.fullRange ?? !!a.fullRange
-          const image = await readPlanes(picture, a.matrix === 'bt709', range)
-          if (import.meta.env.DEV && !this.diagnostics.colors) {
-            this.diagnostics.colors = [
-              a.matrix || 'untagged',
-              a.fullRange ? 'pc' : 'tv',
-              range ? 'pc' : 'tv',
-            ].join('/')
-          }
-          if (!this.preview && (image.width !== width || image.height !== height))
-            throw Error('视频显示尺寸发生变化')
-          this.diagnostics.decoded++
-          return image
-        } finally {
-          picture.close()
-        }
+      try {
+        const a = layer.asset
+        if (a.kind !== 'video') throw Error('非视频素材')
+        // Proxies come from PreviewStore.selected, which requires the verified
+        // SDR BT.709 cache marker. Avoid the platform-dependent chroma filter
+        // in texImage2D(VideoFrame). Both paths use the decoder's actual range
+        // since VideoToolbox can expand TV range into full-range I420.
+        const proxy = key !== a.fingerprint
+        const full = proxy ? false : !!a.fullRange
+        const range = picture.colorSpace?.fullRange ?? full
+        const matrix = proxy ? 'bt709' : a.matrix
+        const image = await readPlanes(picture, matrix === 'bt709', range, this.planeBuffers)
+        if ((!this.preview || proxy) && (image.width !== width || image.height !== height))
+          throw Error('视频显示尺寸发生变化')
+        return image
+      } finally {
+        picture.close()
       }
-      this.diagnostics.decoded++
-      return picture
     } catch (err) {
+      if (speculative) return
       if (signal.aborted || this.avc.get(key) !== reader) throw err
       reader.close()
       this.avc.delete(key)
       this.rejected.add(key)
-      this.diagnostics.reason = String(err).slice(0, 100)
-      this.diagnostics.fallback++
     }
   }
   private slots = new Map<string, Slot>()
   private pool = crypto.randomUUID()
-  private requested = new Map<string, Promise<RawFrame>>()
+  private requested = new Map<string, { stamp: string; task: Promise<RawFrame> }>()
   private expire = 0
-  private cache = new Map<string, { stamp: string; frame: RawFrame }>()
+  private cache: FrameCache
   private release() {
     clearTimeout(this.expire)
     if (desktop) void invoke('release_decoder', { pool: this.pool }).catch(() => {})
@@ -167,39 +202,67 @@ export class MediaPool {
     const request = {
       path: a.uri,
       pool,
-      slot: layer.id + '-' + a.fingerprint,
+      slot: this.preview ? layer.id : layer.id + '-' + a.fingerprint,
       tick: layer.sourceTime,
       width,
       height,
       reverse: layer.rate < 0,
+      aligned:
+        this.preview &&
+        a.kind === 'video' &&
+        !a.vfr &&
+        Number.isInteger(a.nominalFPS) &&
+        a.nominalFPS > 0 &&
+        (layer.sourceTime * a.nominalFPS) % T === 0,
     }
-    const stamp = [request.slot, request.tick, width, height].join('|')
-    const cached = this.cache.get(layer.id)
-    if (cached?.stamp === stamp) return cached.frame
-    const previous = this.requested.get(layer.id)
-    const task = (async () => {
-      if (previous) await previous.catch(() => {})
+    const stamp = JSON.stringify([
+      a.fingerprint,
+      a.uri,
+      a.modified,
+      request.tick,
+      width,
+      height,
+      request.reverse,
+    ])
+    // Scrubbing revisits neighboring frames. Linear exports need only the
+    // latest raw frame per layer (freeze frames and slower playback).
+    const key = this.preview ? stamp : layer.id
+    const cached = this.cache.get(key, stamp)
+    if (cached) {
+      signal.throwIfAborted()
+      return cached
+    }
+    // Join an identical native read, even if the first caller has since
+    // moved. Waiting seeks never become the owner of a chain of stale work.
+    let active = this.requested.get(layer.id)
+    while (active && active.stamp !== stamp) {
+      await active.task.catch(() => {})
       signal.throwIfAborted()
       if (this.pool !== pool) throw new DOMException('已停止定位', 'AbortError')
-      const bytes = await invoke<ArrayBuffer>('decode_frame', { request })
-      signal.throwIfAborted()
-      if (bytes.byteLength !== width * height * 4) throw Error('收到不完整的视频画面')
-      const frame = { width, height, pixels: new Uint8Array(bytes) }
-      if (pool === this.pool) {
-        this.cache.delete(layer.id)
-        this.cache.set(layer.id, { stamp, frame })
-        while (this.cache.size > 3) this.cache.delete(this.cache.keys().next().value!)
-      }
-      return frame
-    })()
-    this.requested.set(layer.id, task)
-    clearTimeout(this.expire)
-    try {
-      return await task
-    } finally {
-      if (this.requested.get(layer.id) === task) this.requested.delete(layer.id)
-      if (!this.requested.size) this.expire = window.setTimeout(() => this.release(), 15000)
+      active = this.requested.get(layer.id)
     }
+    signal.throwIfAborted()
+    if (this.pool !== pool) throw new DOMException('已停止定位', 'AbortError')
+    if (!active) {
+      clearTimeout(this.expire)
+      const task = invoke<ArrayBuffer>('decode_frame', { request })
+        .then((bytes) => {
+          if (bytes.byteLength !== width * height * 4) throw Error('收到不完整的视频画面')
+          return { width, height, pixels: new Uint8Array(bytes) }
+        })
+        .finally(() => {
+          if (this.requested.get(layer.id)?.task !== task) return
+          this.requested.delete(layer.id)
+          if (!this.requested.size) this.expire = window.setTimeout(() => this.release(), 15000)
+        })
+      active = { stamp, task }
+      this.requested.set(layer.id, active)
+    }
+    const frame = await active.task
+    signal.throwIfAborted()
+    if (this.pool !== pool) throw new DOMException('已停止定位', 'AbortError')
+    this.cache.set(key, stamp, frame)
+    return frame
   }
   private slotFor(layer: Layer) {
     const url = resources.get(layer.asset.id)?.url
@@ -223,17 +286,37 @@ export class MediaPool {
     slot.used = performance.now()
     return slot
   }
+  // Mark only images that actually decoded from the catalog entry. A broken
+  // proxy may have resolved successfully through the original instead.
+  private proxyFrames = new WeakSet<object>()
+  isProxy(image: object) {
+    return this.proxyFrames.has(image)
+  }
   async get(
     layer: Layer,
     playing: boolean,
     signal: AbortSignal,
+    scrubbing = false,
+    originalOnly = false,
   ): Promise<
     HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | VideoFrame | RawFrame | YuvImage | undefined
   > {
     if (layer.asset.kind === 'text') return textRaster(layer.asset.text, layer.canvas).canvas
     if (!resources.get(layer.asset.id)?.url) return
     const a = layer.asset
-    const proxy = this.preview && desktop && a.kind === 'video' ? previews.selected(a) : undefined
+    const proxy =
+      !originalOnly && this.preview && desktop && a.kind === 'video' ? previews.selected(a) : undefined
+    if (playing && this.preview && desktop && a.kind === 'video' && layer.rate > 0) {
+      const prepared = this.ahead.take(layer, signal, proxy?.token)
+      if (prepared) {
+        const image = await prepared
+        if (image) {
+          if (proxy) this.proxyFrames.add(image)
+          return image
+        }
+        signal.throwIfAborted()
+      }
+    }
     if (proxy && a.kind === 'video') {
       const fast = await this.readAvc(
         proxy.token,
@@ -245,27 +328,24 @@ export class MediaPool {
         playing,
         signal,
       )
-      if (fast) return fast
+      if (fast) {
+        this.proxyFrames.add(fast)
+        return fast
+      }
       const item = {
         ...layer,
         asset: { ...a, uri: proxy.path, fingerprint: proxy.hash, width: proxy.width, height: proxy.height },
       }
       try {
-        return await this.decode(item, signal)
+        const frame = await this.decode(item, signal)
+        this.proxyFrames.add(frame)
+        return frame
       } catch (err) {
         if (signal.aborted) throw err
         previews.invalidate(proxy.token)
       }
     }
-    if (
-      layer.rate > 0 &&
-      desktop &&
-      a.kind === 'video' &&
-      a.codec === 'h264' &&
-      !a.rotation &&
-      !a.hasAlpha &&
-      /\.(mp4|mov|m4v)$/i.test(a.uri)
-    ) {
+    if (desktop && layer.rate > 0 && avcVideo(a)) {
       // For HD export only read compressed original samples when both the
       // colour conversion and presentation times are known. Effect pipelines
       // keep FFmpeg's exact RGB values, especially at colour-key thresholds.
@@ -280,8 +360,17 @@ export class MediaPool {
         a.height % 2 === 0 &&
         a.nominalFPS > 0 &&
         !activeEffects(layer.clip).length
-      if ((playing && this.preview) || originalHD) {
-        const fast = await this.readAvc(a.fingerprint, a.uri, a.bytes, a.width, a.height, layer, true, signal)
+      if (((playing || scrubbing) && this.preview) || originalHD) {
+        const fast = await this.readAvc(
+          a.fingerprint,
+          a.uri,
+          a.bytes,
+          a.width,
+          a.height,
+          layer,
+          !scrubbing,
+          signal,
+        )
         if (fast) return fast
       }
     }
@@ -321,6 +410,7 @@ export class MediaPool {
     return el
   }
   pause(active = new Set<string>()) {
+    if (!active.size) this.ahead.clear()
     for (const reader of this.avc.values()) reader.releaseInactive(active)
     for (const [id, slot] of this.slots)
       if (!active.has(id)) {
@@ -340,6 +430,7 @@ export class MediaPool {
     this.slots.delete(id)
   }
   close() {
+    this.ahead.clear()
     this.release()
     for (const reader of this.avc.values()) reader.close()
     this.avc.clear()

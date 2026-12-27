@@ -1,7 +1,7 @@
 import { PreviewBar } from './PreviewDialog'
 import { SafeGuides } from './CanvasDialog'
 import { CanvasControls } from './CanvasControls'
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useRef } from 'react'
 import {
   ScanLine,
   ChevronDown,
@@ -17,7 +17,8 @@ import {
   X,
 } from 'lucide-react'
 import { editor as E, useDeck, useEditor } from '../editor'
-import { code, clamp } from '../core/time'
+import { scrubMonitor } from './gestures'
+import { code } from '../core/time'
 import { aspect } from '../core/project'
 import { Logo, Button, TimeInput } from './common'
 
@@ -33,6 +34,8 @@ function Screen() {
       <canvas
         ref={canvas}
         data-rendered={d.rendered}
+        data-source={d.preview?.source}
+        data-edge={d.preview?.edge}
         aria-label="WebGL2 监看"
         style={{ aspectRatio: width + '/' + height }}
       />
@@ -46,7 +49,10 @@ function Screen() {
       ) : d.error ? (
         <div className="screen-msg error">{d.error}</div>
       ) : d.waiting ? (
-        <LoaderCircle className="spinner" size={28} />
+        <div className="preview-wait" role="status">
+          <LoaderCircle className="spinner" size={14} />
+          {d.playing ? '正在缓冲' : '正在定位'}
+        </div>
       ) : !E.deck.length ? (
         <div className="screen-msg">
           <Logo />
@@ -61,6 +67,75 @@ function Screen() {
     </div>
   )
 }
+const PlayerButtons = memo(function PlayerButtons({
+  playing,
+  enabled,
+  hasMark,
+  cinema,
+}: {
+  playing: boolean
+  enabled: boolean
+  hasMark: boolean
+  cinema: boolean
+}) {
+  const deck = E.deck
+  return (
+    <>
+      <div className="player-buttons">
+        <Button
+          icon={StepBack}
+          label="上一帧"
+          hotkey="←"
+          onClick={() => deck.stepBy(-1)}
+          disabled={!enabled}
+        />
+        <Button
+          icon={playing ? Pause : Play}
+          className="play"
+          label={playing ? '暂停' : '播放'}
+          hotkey="空格"
+          size={19}
+          onClick={deck.toggle}
+          disabled={!enabled}
+        />
+        <Button
+          icon={StepForward}
+          label="下一帧"
+          hotkey="→"
+          onClick={() => deck.stepBy(1)}
+          disabled={!enabled}
+        />
+      </div>
+      <div className="row transport-extra">
+        <Button
+          label="设入点"
+          hotkey="I"
+          onClick={() => E.mark('i')}
+          disabled={!enabled}
+          className="key-button"
+        >
+          I
+        </Button>
+        <Button
+          label="设出点"
+          hotkey="O"
+          onClick={() => E.mark('o')}
+          disabled={!enabled}
+          className="key-button"
+        >
+          O
+        </Button>
+        {hasMark && <Button label="清除入出点" icon={X} size={13} onClick={() => E.clearMarks()} />}
+        <Button
+          icon={cinema ? Minimize : Maximize}
+          label={cinema ? '退出放大' : '放大监看'}
+          onClick={() => E.patch({ cinema: !cinema })}
+        />
+      </div>
+    </>
+  )
+})
+
 function TransportControls() {
   const d = useDeck(),
     s = useEditor(),
@@ -70,17 +145,7 @@ function TransportControls() {
   const pct = deck.length ? (100 * d.time) / deck.length : 0
   return (
     <>
-      <div
-        className="scrub"
-        aria-label="监看进度"
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId)
-          scrub(e)
-        }}
-        onPointerMove={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId)) scrub(e)
-        }}
-      >
+      <div className="scrub" aria-label="监看进度" onPointerDown={scrubMonitor}>
         <div className="trough">
           {mark && deck.length > 0 && (
             <span
@@ -100,64 +165,10 @@ function TransportControls() {
           <TimeInput value={d.time} fps={fps} update={(t) => deck.seek(t)} />
           <span className="total-time"> / {code(deck.length, fps)}</span>
         </div>
-        <div className="player-buttons">
-          <Button
-            icon={StepBack}
-            label="上一帧"
-            hotkey="←"
-            onClick={() => deck.stepBy(-1)}
-            disabled={!deck.length}
-          />
-          <Button
-            icon={d.playing ? Pause : Play}
-            className="play"
-            label={d.playing ? '暂停' : '播放'}
-            hotkey="空格"
-            size={19}
-            onClick={deck.toggle}
-            disabled={!deck.length}
-          />
-          <Button
-            icon={StepForward}
-            label="下一帧"
-            hotkey="→"
-            onClick={() => deck.stepBy(1)}
-            disabled={!deck.length}
-          />
-        </div>
-        <div className="row transport-extra">
-          <Button
-            label="设入点"
-            hotkey="I"
-            onClick={() => E.mark('i')}
-            disabled={!deck.length}
-            className="key-button"
-          >
-            I
-          </Button>
-          <Button
-            label="设出点"
-            hotkey="O"
-            onClick={() => E.mark('o')}
-            disabled={!deck.length}
-            className="key-button"
-          >
-            O
-          </Button>
-          {mark && <Button label="清除入出点" icon={X} size={13} onClick={() => E.clearMarks()} />}
-          <Button
-            icon={s.cinema ? Minimize : Maximize}
-            label={s.cinema ? '退出放大' : '放大监看'}
-            onClick={() => E.patch({ cinema: !s.cinema })}
-          />
-        </div>
+        <PlayerButtons playing={d.playing} enabled={!!deck.length} hasMark={!!mark} cinema={s.cinema} />
       </div>
     </>
   )
-}
-function scrub(e: React.PointerEvent<HTMLDivElement>) {
-  const r = e.currentTarget.getBoundingClientRect()
-  void E.deck.seek(E.deck.length * clamp((e.clientX - r.left) / r.width, 0, 1))
 }
 export function Monitor() {
   const { project: p, picking, guides } = useEditor()

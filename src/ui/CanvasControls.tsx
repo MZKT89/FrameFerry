@@ -54,7 +54,7 @@ export function CanvasControls() {
     observer.observe(canvas)
     return () => observer.disconnect()
   }, [width, height, s.source, s.cinema, d.playing, Boolean(E.deck.length), Boolean(d.error)])
-  if (s.source || s.cinema || d.playing || d.error || !E.deck.length) return null
+  if (s.source || s.cinema || d.playing || d.scrubbing || d.error || !E.deck.length) return null
   const layers = evaluate(s.project, d.time).filter(
     (l) => l.visible && !l.transition && l.box && l.clip && !findClip(s.project, l.id)?.track.locked,
   )

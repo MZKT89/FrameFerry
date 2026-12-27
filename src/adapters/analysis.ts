@@ -19,8 +19,37 @@ interface Request {
 }
 const pending: Request[] = []
 let active = 0
+let paused = 0
+let playing = 0
+// Do not start two new thumbnail/waveform transcodes while the viewer is
+// following the audio clock. Existing jobs and cached hits are unaffected.
+export function limitAnalysis() {
+  playing++
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    playing--
+    pump()
+  }
+}
+export function analysisIdle() {
+  return !active && !pending.length
+}
+/** Yield pending thumbnail and waveform jobs during native export. Keep
+ * in-flight results and honor cancelled waiters when scheduling resumes. */
+export function deferAnalysis() {
+  paused++
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    paused--
+    pump()
+  }
+}
 function pump() {
-  while (active < 2 && pending.length) {
+  while (!paused && active < (playing ? 1 : 2) && pending.length) {
     const next = pending.shift()!
     if (!next.needed()) {
       next.skip()
@@ -30,10 +59,18 @@ function pump() {
     next.start()
   }
 }
-type Entry = { waiters: Set<AbortSignal>; value: Promise<Part>; done: boolean }
+type Entry = { waiters: Set<AbortSignal>; value: Promise<Part>; bytes?: number }
 const cache = new Map<string, Entry>()
+const budget = 32 * 1024 ** 2
+let retained = 0
+function weight(part: Part) {
+  if (Array.isArray(part)) return part.reduce((sum, p) => sum + p.byteLength, 0)
+  return 'naturalWidth' in part ? part.naturalWidth * part.naturalHeight * 4 : part.width * part.height * 4
+}
 export function clearAnalysis() {
   cache.clear()
+  retained = 0
+  for (const request of pending.splice(0)) request.skip()
 }
 function cached<P extends Part>(key: string, signal: AbortSignal, run: () => Promise<P>) {
   let entry = cache.get(key)
@@ -53,16 +90,19 @@ function cached<P extends Part>(key: string, signal: AbortSignal, run: () => Pro
             }),
       })
     })
-    entry = { waiters, value, done: false }
+    entry = { waiters, value }
     const record = entry
     value.then(
-      () => {
-        record.done = true
+      (part) => {
         record.waiters.clear()
-        while (cache.size > 96) {
-          const oldest = Array.from(cache.keys()).find((k) => cache.get(k)?.done)
-          if (!oldest) break
-          cache.delete(oldest)
+        if (cache.get(key) !== record) return
+        record.bytes = weight(part)
+        retained += record.bytes
+        for (const [id, old] of cache) {
+          if (cache.size <= 96 && retained <= budget) break
+          if (old.bytes === undefined) continue
+          cache.delete(id)
+          retained -= old.bytes
         }
       },
       () => {
@@ -71,7 +111,7 @@ function cached<P extends Part>(key: string, signal: AbortSignal, run: () => Pro
     )
   }
   cache.set(key, entry)
-  if (!entry.done) entry.waiters.add(signal)
+  if (entry.bytes === undefined) entry.waiters.add(signal)
   pump()
   return entry.value as Promise<P>
 }

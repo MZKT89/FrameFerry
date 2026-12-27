@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { HardDrive, Check, Plus, LoaderCircle, RotateCw, Trash2, Layers2, ChevronDown } from 'lucide-react'
 import { editor as E, useEditor } from '../editor'
 import { desktop, confirmAction, reason, resources } from '../adapters/media'
@@ -9,51 +9,78 @@ import './preview.css'
 
 const size = (bytes: number) =>
   bytes >= 1024 * MIB ? +(bytes / (1024 * MIB)).toFixed(2) + ' GiB' : +(bytes / MIB).toFixed(1) + ' MiB'
-const quality = (v: number) => (v === 1080 ? '全质' : v + 'p')
 function available(a: Asset) {
   return a.kind === 'video' && !a.hasAlpha && !!resources.get(a.id)?.url
 }
 export function PreviewBar() {
   const s = usePreviews(),
     { project, picking } = useEditor()
-  const count = project.assets.filter((a) => available(a) && previews.selected(a)).length
+  // Stable across playback ticks unless the pixels or the source change.
+  const frame = useSyncExternalStore(E.deck.subscribe, () => E.deck.snapshot().preview)
   if (picking) return null
+  const cached = desktop && project.assets.some((a) => available(a) && previews.find(a))
+  const route = frame?.source
+  const label =
+    route === 'mixed' ? '混合' : route === 'proxy' ? '代理' : route === 'original' ? '原片' : '素材'
+  const toggle = cached && !s.run
+  const title =
+    '监看画布 ' +
+    (frame ? frame.edge + 'p' : '') +
+    ' · 自动模式在暂停后查看原片，播放时可降低分辨率。导出始终用原片。'
   return (
     <>
       {desktop && (
-        <Button
-          icon={s.run ? LoaderCircle : Layers2}
-          size={14}
-          label="代理与缓存"
-          className={'proxy-open' + (s.run ? ' processing' : '') + (s.issue ? ' attention' : '')}
-          active={count > 0}
-          onClick={() => {
-            E.deck.pause()
-            E.patch({ modal: 'preview' })
-          }}
-        >
-          <span>
-            {s.run && s.run.progress
-              ? Math.round((100 * s.run.progress.done) / s.run.progress.total) + '%'
-              : count
-                ? '代理 ' + count
-                : '代理'}
-          </span>
-        </Button>
+        <div className={'proxy-tools' + (toggle ? ' has-switch' : '')}>
+          {toggle && (
+            <Button
+              className="proxy-switch"
+              label="优先使用代理"
+              title={'当前画面 · ' + label + '。点击' + (s.enabled ? '改用原片' : '优先使用代理')}
+              aria-pressed={s.enabled}
+              active={s.enabled}
+              data-source={route}
+              onClick={() => previews.set({ enabled: !s.enabled })}
+              icon={Layers2}
+              size={14}
+            >
+              <span>{label}</span>
+            </Button>
+          )}
+          <Button
+            icon={s.run ? LoaderCircle : toggle ? ChevronDown : Layers2}
+            size={toggle ? 12 : 14}
+            label="代理与缓存"
+            className={'proxy-open' + (s.run ? ' processing' : '') + (s.issue ? ' attention' : '')}
+            onClick={() => {
+              E.deck.pause()
+              E.patch({ modal: 'preview' })
+            }}
+          >
+            {!toggle && (
+              <span>
+                {s.run?.progress
+                  ? Math.round((100 * s.run.progress.done) / s.run.progress.total) + '%'
+                  : '代理'}
+              </span>
+            )}
+          </Button>
+        </div>
       )}
-      <div className="quality">
+      <div className="quality" data-auto={s.quality === 'auto'}>
         <select
           aria-label="预览画质"
-          title="预览画质，仅影响监看"
+          title={title}
           value={s.quality}
-          onChange={(e) => {
-            E.deck.pause()
-            previews.set({ quality: +e.target.value })
-          }}
+          onChange={(e) =>
+            previews.set({ quality: e.target.value === 'auto' ? 'auto' : Number(e.target.value) })
+          }
         >
+          <option value="auto">
+            {s.quality === 'auto' && frame ? '自动 · ' + frame.edge + 'p' : '自动'}
+          </option>
           {qualities.map((v) => (
             <option key={v} value={v}>
-              {quality(v)}
+              {v}p
             </option>
           ))}
         </select>
@@ -70,6 +97,9 @@ export function PreviewDialog() {
   const [error, setError] = useState('')
   const bytes = s.entries.reduce((a, b) => a + b.bytes, 0)
   const needed = videos.filter((a) => available(a) && !previews.find(a))
+  const stale = new Set(
+    s.entries.filter((entry) => entry.edge === s.edge && entry.sdr709 === false).map((entry) => entry.asset),
+  )
   const run = s.run
   const percent = run?.progress ? Math.round((100 * run.progress.done) / run.progress.total) : 0
   const close = () => E.patch({ modal: undefined })
@@ -121,7 +151,7 @@ export function PreviewDialog() {
             ))}
           </div>
         </div>
-        <p className="note">代理只用于监看。音频和导出始终使用原片。原片较小时保持尺寸。</p>
+        <p className="note">自动画质在播放时按需降档，暂停后显示原片。音频和导出始终使用原片。</p>
         <div className="row proxy-head">
           <b>视频素材</b>
           <span className="muted">{videos.length}</span>
@@ -145,6 +175,7 @@ export function PreviewDialog() {
           ) : (
             videos.map((a) => {
               const cached = previews.find(a),
+                rebuild = !!cached || stale.has(a.fingerprint),
                 online = available(a)
               return (
                 <div className="proxy-row row" key={a.id}>
@@ -162,11 +193,19 @@ export function PreviewDialog() {
                       <span className="muted">{size(cached.bytes)}</span>
                     </div>
                   ) : (
-                    <span className="muted">{a.hasAlpha ? '保留透明原片' : online ? '原片' : '离线'}</span>
+                    <span className="muted">
+                      {a.hasAlpha
+                        ? '保留透明原片'
+                        : !online
+                          ? '离线'
+                          : rebuild
+                            ? '旧代理需重建 · 使用原片'
+                            : '原片'}
+                    </span>
                   )}
                   <Button
-                    label={(cached ? '重建代理 ' : '生成代理 ') + a.name}
-                    icon={cached ? RotateCw : Plus}
+                    label={(rebuild ? '重建代理 ' : '生成代理 ') + a.name}
+                    icon={rebuild ? RotateCw : Plus}
                     disabled={!online || !!run}
                     onClick={() => void act(() => previews.build([a]))}
                   />

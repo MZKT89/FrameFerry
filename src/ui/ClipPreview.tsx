@@ -45,7 +45,10 @@ export const ClipPreview = memo(function ClipPreview({
       signal = cancel.signal
     if (width <= 0) return
     const dpr = Math.min(2, devicePixelRatio)
-    const fromX = (x: number) => sourceAt(clip, ((left + x) * T) / zoom, asset.duration) / T
+    // The final pixel may straddle the cut. Convert from CSS pixels once,
+    // in integer project ticks, and don't sample into the adjacent clip.
+    const localTick = (x: number) => clamp(Math.round(((left + x) * T) / zoom), 0, clip.duration)
+    const fromX = (x: number) => sourceAt(clip, localTick(x), asset.duration) / T
     const setup = (el: HTMLCanvasElement) => {
       el.width = Math.ceil(width * dpr)
       el.height = Math.ceil(el.clientHeight * dpr)
@@ -96,7 +99,7 @@ export const ClipPreview = memo(function ClipPreview({
             hi = Math.max(hi, data[2 * j])
             lo = Math.max(lo, data[2 * j + 1])
           }
-          const gain = gainAt(clip, ((left + x) * T) / zoom)
+          const gain = gainAt(clip, localTick(x))
           const amp = (v: number) => Math.min(1, Math.sqrt((gain * v) / 255)) * (h * 0.48)
           g.fillRect(x, Math.floor(h / 2 - amp(hi)), 1, Math.max(1, Math.round(amp(hi) + amp(lo))))
         }

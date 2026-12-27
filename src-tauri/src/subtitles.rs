@@ -63,10 +63,11 @@ mod tests {
     use super::*;
     #[test]
     fn srt_round_trip_without_overwrite() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../artifacts/checks");
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = project.join("artifacts/checks");
         fs::create_dir_all(&root).unwrap();
         let path = root.join(format!("{}.srt", uuid::Uuid::new_v4()));
-        let source = read(&root.join("../../fixtures/captions.srt")).unwrap();
+        let source = read(&project.join("fixtures/captions.srt")).unwrap();
         assert!(source.contains("帧渡"));
         write(&path, &source).unwrap();
         assert!(write(&path, "-->").is_err());

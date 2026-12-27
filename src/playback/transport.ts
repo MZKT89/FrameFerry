@@ -1,21 +1,30 @@
 import { type Asset, type Project, lengthOf } from '../core/project'
-import { type Tick, ticks, seconds, clamp, down, frame, last, nearest } from '../core/time'
-import { reason } from '../adapters/media'
+import { type Tick, clamp, frame, last, nearest, ticks } from '../core/time'
+import { desktop, reason } from '../adapters/media'
+import { PlaneBuffers, type YuvImage } from '../render/yuv'
+import { playbackStreams } from './streams'
+import { deferAnalysis, limitAnalysis } from '../adapters/analysis'
 import { Compositor, type DrawLayer } from '../render/compositor'
 import { evaluate } from '../render/evaluate'
 import { MediaPool } from './pool'
+import { videoBeat, CatchUp } from './clock'
+import { PreviewResolution, type Quality } from './quality'
+import { ScrubQueue } from './scrub'
 import { Sound } from './audio'
 
 export interface PlaybackState {
   time: Tick
   playing: boolean
+  scrubbing?: boolean
   rendered: Tick
+  preview?: { edge: number; source: 'original' | 'mixed' | 'proxy' | 'none' }
   waiting: boolean
   error?: string
 }
 export class Transport {
   private view?: Compositor
-  private pool = new MediaPool(true)
+  private planes = new PlaneBuffers()
+  private pool = new MediaPool(true, this.planes)
   readonly sound = new Sound()
   private listeners = new Set<() => void>()
   private state: PlaybackState = { time: 0, rendered: -1, playing: false, waiting: false }
@@ -42,8 +51,24 @@ export class Transport {
     gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
     return '#' + Array.from(pixel.slice(0, 3), (v) => v.toString(16).padStart(2, '0')).join('')
   }
-  quality = 1080
-  async refreshPreview(quality: number) {
+  private resolution = new PreviewResolution()
+  private beginResolution(from: Tick) {
+    if (this.quality !== 'auto') return
+    const picture = this.source?.width ? this.source : this.project.sequence
+    this.resolution.start(Math.min(picture.width, picture.height), from)
+  }
+  // Swap inputs at the next video tick. Keep the audio graph, clock,
+  // playhead, and current gesture intact. Size-only changes keep decoders.
+  applyPreview(quality: Quality, sourceChanged: boolean) {
+    this.quality = quality
+    this.beginResolution(this.time)
+    this.pending?.abort()
+    clearTimeout(this.prepareTimer)
+    this.busy = false
+    if (sourceChanged) this.pool.close()
+    if (!this.playing && !this.scrubbing) void this.render(this.time)
+  }
+  async refreshPreview(quality: Quality) {
     this.pause(false)
     this.pending?.abort()
     this.pool.close()
@@ -55,9 +80,6 @@ export class Transport {
   }
   get step() {
     return frame(this.fps)
-  }
-  get diagnostics() {
-    return { ...this.pool.diagnostics }
   }
   get length() {
     return this.source?.duration ?? lengthOf(this.project)
@@ -75,7 +97,14 @@ export class Transport {
       this.listeners.delete(fn)
     }
   }
-  constructor(project: Project) {
+  private scrubbing?: ScrubQueue
+  private prepareTimer = 0
+  private resumeAnalysis?: () => void
+  constructor(
+    project: Project,
+    private canPrepare?: () => boolean,
+    public quality: Quality = 1080,
+  ) {
     this.project = project
   }
   private patch(delta: Partial<PlaybackState>) {
@@ -90,6 +119,10 @@ export class Transport {
       this.patch({ error: reason(e) })
     }
     return () => {
+      this.pause(false)
+      this.pending?.abort()
+      this.busy = false
+      this.pool.close()
       this.view?.close()
       this.view = undefined
     }
@@ -103,27 +136,44 @@ export class Transport {
     this.source = source
     return this.seek(target)
   }
-  async render(time: Tick, playing = false) {
+  async render(time: Tick, playing = false, expired?: () => boolean) {
+    const scrubbing = !!this.scrubbing
     if (!this.view) return
+    clearTimeout(this.prepareTimer)
     this.pending?.abort()
     const request = (this.pending = new AbortController())
     const signal = request.signal
     const picture = this.source?.width ? this.source : this.project.sequence
-    const scale = Math.min(1, this.quality / Math.min(picture.width, picture.height))
+    const edge = this.quality === 'auto' ? (playing ? this.resolution.edge : 1080) : this.quality
+    const originalOnly = this.quality === 'auto' && !playing && !scrubbing
+    const scale = Math.min(1, edge / Math.min(picture.width, picture.height))
     const width = Math.round(picture.width * scale),
       height = Math.round(picture.height * scale)
     const visible = evaluate(this.project, time, this.source).filter((l) => l.visible)
-    this.pool.quality = this.quality
-    this.pool.pause(new Set(visible.map((l) => l.id)))
+    this.pool.quality = edge
+    const streams = desktop ? playbackStreams(visible) : visible
+    this.pool.pause(new Set(streams.map((l) => l.id)))
     this.busy = true
+    if (desktop && !playing && !scrubbing && this.canPrepare && streams.length) {
+      this.prepareTimer = window.setTimeout(() => {
+        if (signal.aborted || !this.view || this.playing || this.time !== time || !this.canPrepare?.()) return
+        this.pool.prepare(streams)
+        this.sound.prepare(this.project, time, this.source)
+        this.prepareTimer = window.setTimeout(() => {
+          if (!signal.aborted && !this.playing) this.pool.pause()
+        }, 3500)
+      }, 55)
+    }
     const timeout = setTimeout(() => {
       if (!signal.aborted) this.patch({ waiting: true })
     }, 140)
     const borrowed: VideoFrame[] = []
+    const yuv: YuvImage[] = []
     try {
       const settled = await Promise.allSettled(
-        visible.map(async (layer) => {
-          const image = await this.pool.get(layer, playing, signal)
+        visible.map(async (layer, i) => {
+          const image = await this.pool.get(streams[i], playing, signal, scrubbing, originalOnly)
+          if (image && 'planes' in image) yuv.push(image)
           if (typeof VideoFrame === 'function' && image instanceof VideoFrame) borrowed.push(image)
           return { layer, image }
         }),
@@ -133,35 +183,94 @@ export class Transport {
         return result.value
       })
       if (signal.aborted || !this.view) return
-      this.view.draw(frames.filter((item) => item.image) as DrawLayer[], width, height, this.picker)
-      this.patch({ time, rendered: time, waiting: false, error: undefined })
+      if (expired?.()) return
+      const layers = frames.filter((item) => item.image) as DrawLayer[]
+      this.view.draw(layers, width, height, this.picker)
+      if (playing && desktop && this.playing && time + this.step < this.length) {
+        const forecast = (at: Tick) =>
+          playbackStreams(evaluate(this.project, at, this.source).filter((l) => l.visible))
+        const later = time + 2 * this.step
+        this.pool.prepare(forecast(time + this.step), true, later < this.length ? forecast(later) : [])
+      }
+      let proxies = 0,
+        videos = 0
+      for (const item of layers)
+        if (item.layer.asset.kind === 'video') {
+          videos++
+          if (this.pool.isProxy(item.image)) proxies++
+        }
+      const source = !videos ? 'none' : !proxies ? 'original' : proxies === videos ? 'proxy' : 'mixed'
+      const actual = Math.min(width, height)
+      const previous = this.state.preview
+      const preview: PlaybackState['preview'] =
+        previous?.edge === actual && previous.source === source ? previous : { edge: actual, source }
+      this.patch({
+        time: scrubbing ? this.time : time,
+        rendered: time,
+        preview,
+        waiting: false,
+        error: undefined,
+      })
     } catch (e) {
-      if (signal.aborted) return
+      if (signal.aborted || scrubbing) return
+      clearTimeout(this.prepareTimer)
       this.view?.draw([], width, height)
-      this.patch({ time, error: reason(e), waiting: false })
+      this.patch({ time, preview: undefined, error: reason(e), waiting: false })
     } finally {
       borrowed.forEach((v) => v.close())
+      for (const image of yuv) this.planes.recycle(image)
       clearTimeout(timeout)
       if (!signal.aborted) this.busy = false
     }
   }
+  // A gesture owns one queue. A new gesture, edit, play or seek revokes the
+  // old closures as well as any still-pending image.
+  beginScrub(sequence?: Project) {
+    this.pause(false)
+    this.pending?.abort()
+    this.busy = false
+    if (sequence) {
+      this.source = undefined
+      this.project = sequence
+    }
+    const session = (this.scrubbing = new ScrubQueue(
+      (time) => this.patch({ time, waiting: false, scrubbing: true, error: undefined }),
+      (time) => this.render(time),
+    ))
+    return {
+      move: (target: Tick) => {
+        if (this.scrubbing === session) session.move(this.bounded(target))
+      },
+      finish: (target: Tick) => {
+        if (this.scrubbing === session) void this.seek(target)
+      },
+    }
+  }
+  private bounded(value: Tick) {
+    return clamp(nearest(value, this.step), 0, last(this.length, this.step))
+  }
   pause(exact = true) {
-    const was = this.playing
+    clearTimeout(this.prepareTimer)
+    const was = this.playing || !!this.scrubbing
+    this.scrubbing?.close()
+    this.scrubbing = undefined
     this.epoch++
     cancelAnimationFrame(this.animation)
     clearTimeout(this.wake)
     this.pool.pause()
     this.sound.stop()
+    this.resumeAnalysis?.()
+    this.resumeAnalysis = undefined
     if (was) {
       this.pending?.abort()
       this.busy = false
-      this.patch({ playing: false, waiting: false })
+      this.patch({ playing: false, scrubbing: false, waiting: false })
       if (exact) void this.render(this.time)
     }
   }
   seek(value: Tick) {
     this.pause(false)
-    const time = clamp(nearest(value, this.step), 0, last(this.length, this.step))
+    const time = this.bounded(value)
     this.patch({ time, error: undefined })
     return this.render(time)
   }
@@ -173,12 +282,15 @@ export class Transport {
     else void this.play()
   }
   async play() {
+    if (this.scrubbing) this.pause(false)
     if (!this.length || this.playing) return
     const step = this.step
     const duration = this.length
     const from = this.time >= last(duration, step) ? 0 : this.time
     const epoch = ++this.epoch
+    this.beginResolution(from)
     this.patch({ playing: true, time: from, error: undefined })
+    const resume = deferAnalysis()
     try {
       const origin = await this.sound.start(
         this.project,
@@ -193,6 +305,8 @@ export class Transport {
         },
       )
       if (epoch !== this.epoch) return
+      if (desktop) this.resumeAnalysis = limitAnalysis()
+      const catchUp = new CatchUp(from, step)
       let lastClock = this.sound.time,
         advanced = performance.now()
       const loop = () => {
@@ -208,17 +322,26 @@ export class Transport {
           this.patch({ error: '系统音频时钟已暂停，请检查输出设备后重新播放' })
           return
         }
-        const at = from + Math.max(0, ticks(clock - origin))
-        if (at >= duration) {
+        const beat = videoBeat(from, step, duration, clock - origin, desktop, this.time)
+        if (!beat) {
           void this.seek(last(duration, step))
           return
         }
-        const time = down(at, step)
-        if (!this.busy && this.time !== time) void this.render(time, true)
+        if (!this.busy && this.time !== beat.time) {
+          const expired = desktop ? () => catchUp.expired(beat.time, this.sound.time - origin) : undefined
+          void this.render(beat.time, true, expired).then(() => {
+            if (epoch !== this.epoch || this.busy) return
+            if (this.quality === 'auto' && this.time === beat.time)
+              this.resolution.record(beat.time, step, from + ticks(this.sound.time - origin) - beat.time)
+            // If a wake landed during decode, promptly catch up instead of
+            // waiting for yet another display interval.
+            const due = videoBeat(from, step, duration, this.sound.time - origin, desktop, this.time)
+            if (due?.time !== beat.time) loop()
+          })
+        }
         // WKWebView may throttle or suspend display callbacks when the window
         // loses focus. Whichever wakes first checks the same audio clock.
-        const due = (origin + seconds(time + step - from) - clock) * 1000
-        this.wake = window.setTimeout(loop, Math.max(4, Math.ceil(due)))
+        this.wake = window.setTimeout(loop, beat.wait)
         this.animation = requestAnimationFrame(loop)
       }
       loop()
@@ -227,6 +350,8 @@ export class Transport {
         this.pause(false)
         this.patch({ error: '播放失败 · ' + reason(e) })
       }
+    } finally {
+      resume()
     }
   }
   reset() {

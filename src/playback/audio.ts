@@ -74,6 +74,46 @@ export class Sound {
     while (this.buffers.size > 16) this.buffers.delete(this.buffers.keys().next().value!)
     return value
   }
+  private setup = false
+  private device() {
+    return (this.context ??= new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' }))
+  }
+  /** Cold audio service startup can leave an otherwise running context at
+   * time zero for hundreds of milliseconds. Prepare it when opening sound
+   * after user activation, without routing or scheduling any audio. */
+  prepareClock() {
+    if (this.context || this.setup) return
+    if (!desktop && !globalThis.navigator?.userActivation?.hasBeenActive) return
+    this.setup = true
+    try {
+      void this.device()
+        .suspend()
+        .catch(() => {})
+    } catch {
+      // Opening media must still work with no available audio device.
+      // A user-initiated play will retry and can report a device error.
+    }
+  }
+  private preparing = 0
+  /** Use the same source window and cache key as start(). No audio context is
+   * started and no sound is scheduled by this speculative read. */
+  prepare(p: Project, at: Tick, source?: Asset) {
+    if (!desktop || this.preparing) return
+    const first = cues(p, at, source)
+      .filter((c) => c.start < at + T / 3)
+      .slice(0, 2)
+    for (const cue of first) {
+      const from = Math.max(at, cue.start),
+        duration = Math.min(cue.end - from, chunk)
+      if (duration <= 0) continue
+      this.preparing++
+      void this.load({ ...cue, from, duration })
+        .catch(() => {})
+        .finally(() => {
+          this.preparing--
+        })
+    }
+  }
   private async load(block: Block): Promise<Ready> {
     const { asset: a, clip, from, duration } = block
     const ctx = this.context!,
@@ -83,14 +123,16 @@ export class Sound {
       ? audioRange(clip, from - block.start, duration, a.duration)
       : { sourceIn: from, tempo: undefined }
     if (desktop) {
-      const key = JSON.stringify([a.fingerprint, sourceIn, duration, tempo])
+      const key = JSON.stringify([a.uri, a.fingerprint, a.modified, sourceIn, duration, tempo])
       const buffer = await this.cache(key, async () => {
         const bytes = await invoke<ArrayBuffer>('audio_window', {
           request: { path: a.uri, sourceIn, duration, tempo },
         })
         if (!bytes.byteLength || bytes.byteLength % 8) throw Error('未收到完整的立体声数据')
         const data = new Float32Array(bytes)
-        const sound = ctx.createBuffer(2, data.length / 2, 48000)
+        const sound = ctx
+          ? ctx.createBuffer(2, data.length / 2, 48000)
+          : new AudioBuffer({ numberOfChannels: 2, length: data.length / 2, sampleRate: 48000 })
         const left = sound.getChannelData(0),
           right = sound.getChannelData(1)
         for (let i = 0; i < left.length; i++) {
@@ -150,7 +192,7 @@ export class Sound {
     this.stop()
     const epoch = this.epoch
     const queue = cues(p, at, source).map((c) => ({ ...c, from: Math.max(at, c.start) }))
-    const ctx = (this.context ??= new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' }))
+    const ctx = this.device()
     if (!this.master) {
       const bus = (this.master = ctx.createGain())
       bus.channelCount = 2
@@ -187,7 +229,9 @@ export class Sound {
       await Promise.all(Array.from({ length: Math.min(parts.length, 3) }, next))
       return results
     }
-    const [initial] = await Promise.all([fill(at + T / 3), ctx.resume(), picture])
+    const loading = fill(at + T / 3),
+      running = ctx.resume()
+    const [initial] = await Promise.all([loading, running, picture])
     const origin = this.time + 0.055
     if (epoch !== this.epoch) return origin
     for (const [block, sound] of initial) this.schedule(block, sound, origin, at)

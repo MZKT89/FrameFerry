@@ -20,6 +20,13 @@ struct Frame {
     pts: i64,
     data: Vec<u8>,
 }
+#[derive(Clone, Copy, PartialEq)]
+enum Start {
+    Preroll,
+    Keyframe,
+    Exact,
+}
+
 struct Decoder {
     child: Child,
     pixels: Receiver<Vec<u8>>,
@@ -42,18 +49,21 @@ impl Decoder {
         h: u32,
         tick: i64,
         reverse: bool,
-        keyframe: bool,
+        start: Start,
     ) -> Fallible<Self> {
+        let format = "rgba";
         let size = w as usize * h as usize * 4;
         let limit = if reverse {
             (48_000_000 / size).clamp(3, 32)
         } else {
             2
         };
-        let origin = if keyframe {
-            tick
-        } else {
-            (tick - if reverse { T / 2 } else { T / 10 }).max(0)
+        let origin = match start {
+            Start::Keyframe => tick,
+            // The command line seek is in microseconds. Stay one project
+            // tick before the desired boundary to avoid rounding past it.
+            Start::Exact => (tick - 1).max(0),
+            Start::Preroll => (tick - if reverse { T / 2 } else { T / 10 }).max(0),
         };
         let mut ff = command("ffmpeg")?;
         ff.args([
@@ -65,17 +75,17 @@ impl Decoder {
             "-copyts",
             "-start_at_zero",
             "-threads",
-            "3",
+            "2",
         ]);
         if origin > 0 {
-            if keyframe {
+            if start == Start::Keyframe {
                 ff.arg("-noaccurate_seek");
             }
             ff.args(["-ss", &format!("{:.9}", origin as f64 / T as f64)]);
         }
         input(&mut ff, path);
         let filter = format!(
-            "scale={w}:{h}:flags=bilinear,format=rgba,settb=expr=1/240000,showinfo=checksum=0"
+            "scale={w}:{h}:flags=bilinear,format={format},settb=expr=1/240000,showinfo=checksum=0"
         );
         ff.args([
             "-map",
@@ -93,15 +103,16 @@ impl Decoder {
             "-c:v",
             "rawvideo",
             "-pix_fmt",
-            "rgba",
-            "-f",
-            "rawvideo",
-            "pipe:1",
+            format,
         ]);
+        // Bound FFmpeg's raw muxer as well as our receiving channel.
+        // A paused RGBA reader would otherwise hold many full-size frames.
+        ff.args(["-thread_queue_size", "1"]);
+        ff.args(["-f", "rawvideo", "pipe:1"]);
+        let (send, pixels) = sync_channel(1);
         let mut child = ff.spawn().map_err(|_| "无法启动视频解码进程")?;
         let mut output = child.stdout.take().ok_or("视频画面通道不可用")?;
         let info = child.stderr.take().ok_or("视频时间通道不可用")?;
-        let (send, pixels) = sync_channel(1);
         let (send_time, times) = channel();
         thread::spawn(move || loop {
             let mut buf = vec![0; size];
@@ -191,6 +202,20 @@ struct Stream {
     decoder: Option<Decoder>,
 }
 impl Stream {
+    // Preview only. The caller's cadence is a hint, never evidence that
+    // the media contains an exact sample here. Validate the post-filter PTS.
+    fn prime_exact(&mut self, path: &Path, w: u32, h: u32, tick: i64) {
+        if tick <= 0 || self.decoder.as_ref().is_some_and(|d| d.in_range(tick)) {
+            return;
+        }
+        self.decoder.take();
+        if let Ok(mut candidate) = Decoder::start(path, w, h, tick, false, Start::Exact) {
+            if candidate.read(tick).is_ok_and(|frame| frame.pts == tick) {
+                self.decoder = Some(candidate);
+            }
+        }
+    }
+
     fn sample(
         &mut self,
         path: &Path,
@@ -205,7 +230,7 @@ impl Stream {
             .is_some_and(|reader| reader.in_range(tick))
         {
             self.decoder.take();
-            self.decoder = Some(Decoder::start(path, w, h, tick, reverse, false)?);
+            self.decoder = Some(Decoder::start(path, w, h, tick, reverse, Start::Preroll)?);
         }
         let result = self.decoder.as_mut().unwrap().read(tick);
         match result {
@@ -214,7 +239,7 @@ impl Stream {
                 // A long VFR hold (or a seek into the final frame) may start after
                 // the requested PTS. Decode forward from the preceding keyframe.
                 self.decoder.take();
-                self.decoder = Some(Decoder::start(path, w, h, tick, reverse, true)?);
+                self.decoder = Some(Decoder::start(path, w, h, tick, reverse, Start::Keyframe)?);
             }
             Ok(frame) => return Ok(frame.data.clone()),
             Err(e) => {
@@ -266,6 +291,8 @@ pub struct FrameAt {
     width: u32,
     height: u32,
     reverse: bool,
+    #[serde(default)]
+    aligned: bool,
 }
 #[tauri::command]
 pub async fn decode_frame(
@@ -281,6 +308,7 @@ pub async fn decode_frame(
         width: w,
         height: h,
         reverse,
+        aligned,
     } = request;
     if !(0..=360000 * T).contains(&tick)
         || !(1..=8192).contains(&w)
@@ -303,6 +331,9 @@ pub async fn decode_frame(
     })?;
     tauri::async_runtime::spawn_blocking(move || {
         let mut reader = stream.lock().map_err(|_| "视频请求冲突")?;
+        if aligned && !reverse {
+            reader.prime_exact(&path, w, h, tick);
+        }
         reader.sample(&path, w, h, tick, reverse).map(Response::new)
     })
     .await
@@ -315,6 +346,36 @@ pub fn release_decoder(decoders: State<'_, Decoders>, pool: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fast_preview_requires_an_exact_timestamp_and_matches_sequential_pixels() {
+        let a = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/A.mp4");
+        let mut original = Stream::default();
+        let reference: Vec<_> = (0..180)
+            .map(|n| original.sample(&a, 64, 36, n * 8000, false).unwrap())
+            .collect();
+        for frame in [1, 29, 30, 88, 89, 90, 91, 119, 167, 179] {
+            let tick = frame * 8000;
+            let mut preview = Stream::default();
+            preview.prime_exact(&a, 64, 36, tick);
+            assert!(preview.decoder.is_some(), "expected aligned sample {frame}");
+            assert_eq!(
+                preview.sample(&a, 64, 36, tick, false).unwrap(),
+                reference[frame as usize]
+            );
+        }
+        // A nominal frame rate cannot prove alignment. Exercise an
+        // incorrect hint both between samples and inside the last hold.
+        for frame in [0, 29, 89, 179] {
+            let mut preview = Stream::default();
+            let tick = frame * 8000 + 4000;
+            preview.prime_exact(&a, 64, 36, tick);
+            assert!(preview.decoder.is_none());
+            assert_eq!(
+                preview.sample(&a, 64, 36, tick, false).unwrap(),
+                reference[frame as usize]
+            );
+        }
+    }
     #[test]
     fn exact_pts_forward_random_and_reverse() {
         let a = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/A.mp4");
