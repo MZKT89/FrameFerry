@@ -5,25 +5,25 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#070b11">
-  <meta name="description" content="帧渡 FrameFerry 是一款 Mac 本地视频剪辑软件。用多轨时间线剪片、配乐、加字幕，保留横版再做竖版。无需登录，导出无水印。">
+  <meta name="description" content="帧渡 FrameFerry 是一款 Mac 本地视频剪辑软件。智能粗剪可逐处试听停顿，用内置模型离线生成字幕，再导出横竖两版。无需登录，导出无水印。">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="zh_CN">
-  <meta property="og:title" content="帧渡 FrameFerry · 剪辑，横竖都顺手。">
-  <meta property="og:description" content="在 Mac 上剪辑视频，保留横版再做竖版。用 60 秒看看一封海上来信是怎么剪出来的。">
-  <meta property="og:image" content="https://mzkt89.github.io/FrameFerry/media/cover.jpg">
+  <meta property="og:title" content="帧渡 FrameFerry · 剪掉停顿，留下语气。">
+  <meta property="og:description" content="看 40 秒实机演示。挑选停顿、合拢片段，用内置模型识别原声，再校对字幕、导出成片。">
+  <meta property="og:image" content="https://mzkt89.github.io/FrameFerry/media/speech-card.jpg">
   <meta name="referrer" content="no-referrer">
   <link rel="icon" type="image/svg+xml" href="./mark.svg">
   <link rel="preload" as="image" media="(min-width: 741px)" href="./media/workbench.webp">
   <link rel="preload" as="image" media="(max-width: 740px)" href="./media/workbench-small.webp">
   <title>帧渡 FrameFerry · Mac 视频剪辑软件</title>
-  <link rel="stylesheet" href="./frameferry.css?v=b9cd92d8238a">
-  <script defer src="./frameferry.js?v=76e491fccabb"></script>
+  <link rel="stylesheet" href="./frameferry.css?v=36198c05d6f6">
+  <script defer src="./frameferry.js?v=be6d5eb4ec7e"></script>
   <link rel="canonical" href="https://mzkt89.github.io/FrameFerry/">
   <meta property="og:url" content="https://mzkt89.github.io/FrameFerry/">
   <meta property="og:site_name" content="帧渡 FrameFerry">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="帧渡 FrameFerry · 海上来信">
+  <meta property="og:image:alt" content="帧渡 FrameFerry · 智能粗剪与离线自动字幕">
   <meta name="twitter:card" content="summary_large_image">
 </head>
 <body>
@@ -32,7 +32,11 @@
   <main style="max-width:72rem;margin:5% auto;font:1.2rem/1.8 sans-serif;color:#edf9f8;padding:20px">
     <h1>帧渡 FrameFerry</h1>
     <p>在 Mac 上剪视频，加字幕，做横竖两版。无需登录，导出无水印。</p>
-    <video lang="zh-CN" controls playsinline preload="none" poster="./media/demo.webp" width="100%" src="./media/demo.mp4"></video>
+    <p>v1.2.0 预发行版内置 Turbo Q5 字幕模型。仅作本机签名，未通过 Apple 公证。请保留系统安全设置。</p>
+    <p><a href="https://github.com/MZKT89/FrameFerry/releases/download/v1.2.0/FrameFerry-1.2.0-macOS-arm64.zip" style="color:#69f2d3" download>下载 Mac 预发行版</a></p>
+    <video id="speech" lang="zh-CN" controls playsinline preload="none" poster="./media/speech-cover.jpg" width="100%" src="./media/speech.mp4"></video>
+    <p><a href="./media/speech.mp4" style="color:#69f2d3">打开 40 秒粗剪与字幕演示</a></p>
+    <video id="demo" lang="zh-CN" controls playsinline preload="none" poster="./media/demo.webp" width="100%" src="./media/demo.mp4"></video>
     <p>支持配备 Apple 芯片、运行 macOS 13 及以上系统的 Mac。</p>
     <a href="./media/demo.mp4" style="color:#69f2d3">打开 60 秒操作演示</a>
   </main>
