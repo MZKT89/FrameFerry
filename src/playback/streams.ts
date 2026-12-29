@@ -13,3 +13,25 @@ export function playbackStreams(layers: Layer[]) {
     return { ...layer, id: 'video-' + slot + '-' + key }
   })
 }
+
+// Evaluate the far side only once as each hard boundary enters the horizon.
+// A continuous cut, transition or rate change uses the existing two-tick queue.
+export const jumpFrames = 6
+export function jumpCut(now: Layer[], at: number, step: number, forecast: (at: number) => Layer[]) {
+  let next: Layer[] | undefined
+  for (const layer of now) {
+    if (!layer.clip || layer.asset.kind !== 'video' || layer.rate !== 1 || layer.transition) continue
+    const end = layer.clip.start + layer.clip.duration
+    if (end <= at - step || end > at) continue
+    next ??= forecast(at)
+    const right = next.find((v) => v.id === layer.id && v.asset === layer.asset)
+    if (
+      right &&
+      right.clip &&
+      right.rate === 1 &&
+      !right.transition &&
+      Math.abs(right.sourceTime - layer.sourceTime - jumpFrames * step) > step
+    )
+      return right
+  }
+}

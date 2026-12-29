@@ -9,7 +9,7 @@ use tauri::{ipc::Response, AppHandle, Manager};
 pub struct Tempo {
     speed: [u32; 2],
     pub input: i64,
-    reverse: bool,
+    pub(crate) reverse: bool,
     preserve_pitch: bool,
 }
 impl Tempo {
@@ -124,9 +124,12 @@ pub async fn audio_window(app: AppHandle, request: AudioRequest) -> Fallible<Res
     if !app.asset_protocol_scope().is_allowed(&request.path) {
         return Err("音频素材未授权".into());
     }
-    tauri::async_runtime::spawn_blocking(move || read_pcm(request).map(Response::new))
-        .await
-        .map_err(|_| "读取声音失败")?
+    tauri::async_runtime::spawn_blocking(move || {
+        let _viewer = crate::schedule::MEDIA.viewer();
+        read_pcm(request).map(Response::new)
+    })
+    .await
+    .map_err(|_| "读取声音失败")?
 }
 #[cfg(test)]
 mod tests {

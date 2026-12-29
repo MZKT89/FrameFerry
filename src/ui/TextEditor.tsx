@@ -17,6 +17,7 @@ import { type Clip, endOf, findClip } from '../core/project'
 import { captions, applyStyle } from '../core/captions'
 import { editor as E, useEditor } from '../editor'
 import { NumberField } from './NumberField'
+import { CaptionStyles } from './CaptionStyles'
 import { Button, TimeInput } from './common'
 
 export function ColorField({
@@ -185,30 +186,34 @@ export function TextEditor({ clip: c }: { clip: Clip }) {
         <TimeInput label="文字结束时间" fps={fps} value={endOf(c)} update={(t) => E.trim(c.id, 'right', t)} />
       </div>
       <hr />
-      <div className="row section-label">
-        文字样式
-        <div className="grow" />
-        <select
-          aria-label="应用文字模板"
-          value=""
-          onChange={(e) => editStyle(templates[+e.target.value].style)}
-        >
-          <option disabled value="">
-            套用模板
-          </option>
-          {templates.map((t, i) => (
-            <option key={t.name} value={i}>
-              {t.name}
+      {subtitle ? (
+        <CaptionStyles clip={c} change={editStyle} />
+      ) : (
+        <div className="row section-label">
+          文字样式
+          <div className="grow" />
+          <select
+            aria-label="应用文字模板"
+            value=""
+            onChange={(e) => editStyle(templates[+e.target.value].style)}
+          >
+            <option disabled value="">
+              套用模板
             </option>
-          ))}
-        </select>
-        <Button
-          icon={RotateCcw}
-          label="重置文字样式"
-          size={14}
-          onClick={() => editStyle(defaultText(role).style)}
-        />
-      </div>
+            {templates.map((t, i) => (
+              <option key={t.name} value={i}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+          <Button
+            icon={RotateCcw}
+            label="重置文字样式"
+            size={14}
+            onClick={() => editStyle(defaultText(role).style)}
+          />
+        </div>
+      )}
       <div className="row style-line">
         <select
           className="grow"

@@ -2,12 +2,13 @@ import { finishExportRequest, type ExportRequest } from './adapters/export'
 import { previews } from './adapters/preview'
 import { clearAnalysis } from './adapters/analysis'
 import type { Layout } from './core/reframe'
-import { applyLayout } from './render/reframe'
+import { applyLayout, safeText } from './render/reframe'
 import { reconcileTransitions } from './core/transitions'
 import { reverseClip, freezeFrame } from './core/speed'
 import { sourceEnd } from './core/source'
 import { type TextRun } from './core/text'
-import { importCues, insertText, splitCue, mergeCue } from './core/captions'
+import { addRecognizedCues, importCues, insertText, splitCue, mergeCue } from './core/captions'
+import { SpeechReview } from './speech'
 import { loadSrt, saveSrt } from './adapters/subtitles'
 import { clearTextCache } from './render/text'
 import { produce } from 'immer'
@@ -43,6 +44,10 @@ import {
   forget,
 } from './adapters/recovery'
 import { Transport } from './playback/transport'
+import { RoughReview } from './rough'
+import { analysisRange } from './core/silence'
+import { applyRoughCut, type RoughPlan } from './core/rough-cut'
+import { checkAudioSource } from './adapters/silence'
 
 import * as tracks from './core/tracks'
 import { insertMedia, split, erase, linked, writable, type Edge } from './core/edit'
@@ -57,6 +62,9 @@ export interface EditorState {
   autoError?: string
   relinkId?: string
   source?: string
+  rough?: RoughReview
+  speech?: SpeechReview
+  speechOpen?: boolean
   clipboard?: tracks.ClipGroup
   selected: string[]
   target: string
@@ -66,7 +74,17 @@ export interface EditorState {
   engine?: io.Capabilities
   engineError?: string
   toast?: { text: string; error?: boolean }
-  modal?: 'preview' | 'canvas' | 'new' | 'export' | 'shortcuts' | 'discard' | 'restore' | 'recent' | 'link'
+  modal?:
+    | 'preview'
+    | 'canvas'
+    | 'new'
+    | 'export'
+    | 'shortcuts'
+    | 'discard'
+    | 'restore'
+    | 'recent'
+    | 'link'
+    | 'rough'
   marks: Record<string, Range>
   guides?: boolean
   cinema: boolean
@@ -212,6 +230,22 @@ class Editor {
   }
   snapshot = () => this.state
   patch(delta: Partial<EditorState>) {
+    if (delta.rough && this.s.speechOpen) delta.speechOpen = false
+    const review = this.s.rough
+    if (
+      review &&
+      ((delta.project && delta.project !== this.p) ||
+        (delta.selected && (delta.selected.length !== 1 || delta.selected[0] !== review.clip.id)) ||
+        delta.source ||
+        delta.cinema ||
+        delta.busy ||
+        (delta.modal && delta.modal !== 'rough') ||
+        'rough' in delta)
+    ) {
+      review.close()
+      if (!('rough' in delta)) delta.rough = undefined
+      if (this.s.modal === 'rough' && !('modal' in delta)) delta.modal = undefined
+    }
     if (
       this.s.picking &&
       ('selected' in delta || 'source' in delta || delta.modal || delta.cinema || 'inspectorTab' in delta)
@@ -305,7 +339,10 @@ class Editor {
     const next = { project, dirty: this.history.dirty, ...state }
     const merged = { ...this.s, ...next }
     next.source = assetById(project, merged.source)?.id
-    next.selected = merged.selected.filter((key) => findClip(project, key))
+    if (merged.selected.length > 24) {
+      const alive = new Set(project.tracks.flatMap((t) => t.clips.map((c) => c.id)))
+      next.selected = merged.selected.filter((key) => alive.has(key))
+    } else next.selected = merged.selected.filter((key) => findClip(project, key))
     next.target = trackById(project, merged.target)?.id ?? mainTrack(project).id
     io.syncBindings(project)
     previews.sourceList(project.assets)
@@ -326,12 +363,24 @@ class Editor {
       return false
     }
   }
-  undo = () => {
-    if (!this.s.busy && this.history.undoName) this.apply(this.history.undo(this.p))
+  private roughMarks = new Map<number, { before: Range; after?: Range }>()
+  private moveHistory(redo: boolean) {
+    if (this.s.busy || !(redo ? this.history.redoName : this.history.undoName)) return
+    const old = this.history.revision
+    const project = redo ? this.history.redo(this.p) : this.history.undo(this.p)
+    const saved = this.roughMarks.get(redo ? this.history.revision : old)
+    // Only restore the selection that was remapped by this edit. User changes
+    // to in/out points after the cut take precedence.
+    const marks = { ...this.s.marks }
+    if (saved && marks.sequence === (redo ? saved.before : saved.after)) {
+      const range = redo ? saved.after : saved.before
+      if (range) marks.sequence = range
+      else delete marks.sequence
+    }
+    this.apply(project, { marks })
   }
-  redo = () => {
-    if (!this.s.busy && this.history.redoName) this.apply(this.history.redo(this.p))
-  }
+  undo = () => this.moveHistory(false)
+  redo = () => this.moveHistory(true)
   showSource = (asset: Asset) => {
     if (!io.resources.get(asset.id)?.url) {
       this.linkDialog(asset.id)
@@ -384,6 +433,131 @@ class Editor {
       target: target ?? this.s.target,
       ...(ids[0] !== this.s.selected[0] ? { inspectorTab: undefined } : {}),
     })
+  }
+  openSpeech = () => {
+    if (this.s.busy || this.s.modal || this.previewing || this.s.rough) return
+    this.timeline()
+    const review = this.s.speech ?? new SpeechReview(this.p, this.s.selected, !!this.s.marks.sequence)
+    if (!this.s.speech) void review.models()
+    this.patch({ binTab: 'subtitles', speech: review, speechOpen: true, cinema: false })
+  }
+  closeSpeech = () => {
+    this.s.speech?.close()
+    this.patch({ speech: undefined, speechOpen: false })
+  }
+  applySpeech = (review: SpeechReview) => {
+    const draft = review.read().draft
+    if (this.s.speech !== review || !draft?.length) return
+    if (!review.matches(this.p)) {
+      this.notice('时间线音频已变化，请重新识别', true)
+      return
+    }
+    this.deck.pause()
+    let selected = ''
+    const ok = this.edit(
+      '生成自动字幕',
+      (p) => {
+        const lane = addRecognizedCues(p, draft, review.read().preset.style)
+        selected = lane.first
+        for (const c of p.tracks.find((t) => t.id === lane.target)!.clips) safeText(c, p.sequence)
+      },
+      { binTab: 'subtitles', source: undefined, speechOpen: false, speech: undefined },
+      draft[0].start,
+    )
+    if (ok) {
+      review.close()
+      this.editText(selected, false)
+      this.notice('已添加 ' + draft.length + ' 条字幕，撤销可移除整条新轨道')
+    }
+  }
+  closeRough = () => {
+    this.patch({ rough: undefined })
+    requestAnimationFrame(() => {
+      if (!this.s.rough && !this.s.modal)
+        document.querySelector<HTMLElement>('.rough-tool')?.focus({ preventScroll: true })
+    })
+  }
+  async confirmRough(review: RoughReview, plan: RoughPlan) {
+    const snapshot = review.snapshot()
+    const current = () =>
+      this.s.modal === 'rough' &&
+      this.s.rough === review &&
+      this.p === plan.project &&
+      review.snapshot() === snapshot &&
+      snapshot.selected === plan.cuts &&
+      review.clip.id === plan.key
+    if (!current() || !snapshot.audio || plan.conflict) throw Error('停顿选择已变化，请返回检查')
+    const keys = new Set<string>()
+    for (const t of this.p.tracks)
+      for (const c of t.clips) if (plan.members.has(c.id) && c.assetId) keys.add(c.assetId)
+    for (const key of keys) {
+      const asset = assetById(plan.project, key)
+      if (!asset) throw Error('联动片段缺少原片')
+      await checkAudioSource(asset, asset.id === review.asset.id ? snapshot.audio.revision : undefined)
+      if (!current()) throw Error('工程状态已变化，未应用粗剪')
+    }
+    const next = applyRoughCut(this.p, plan)
+    const marks = { ...this.s.marks },
+      before = marks.sequence
+    if (before) {
+      const start = plan.remap(before.start),
+        end = plan.remap(before.end)
+      if (start < end) marks.sequence = { start, end }
+      else delete marks.sequence
+    }
+    const committed = this.edit(
+      '智能粗剪',
+      (p) => {
+        for (const [i, t] of next.tracks.entries())
+          if (t !== plan.project.tracks[i]) p.tracks[i].clips = t.clips
+      },
+      { rough: undefined, modal: undefined, marks, selected: [plan.key], target: review.track },
+      plan.cuts[0].start,
+    )
+    if (!committed) throw Error(this.s.toast?.text || '未能应用粗剪，请重试')
+    if (before) {
+      this.roughMarks.set(this.history.revision, { before, after: marks.sequence })
+      if (this.roughMarks.size > 512) this.roughMarks.delete(this.roughMarks.keys().next().value!)
+    }
+    this.notice('已合拢 ' + plan.cuts.length + ' 处停顿，可一步撤销')
+    this.revealTrack(review.track)
+  }
+  openRough(key = this.s.selected[0]) {
+    if (this.s.busy || this.gesture || this.s.modal) return
+    try {
+      const item = findClip(this.p, key)
+      const asset = assetById(this.p, item?.clip.assetId)
+      if (!item || !asset) throw Error('请先选择一段有原声的视频或音频')
+      analysisRange(item.clip, asset)
+      const { clip, track } = item
+      this.deck.pause()
+      this.timeline()
+      const review = new RoughReview(clip, asset, track.id, this.deck, (time) => {
+        this.revealTrack(track.id)
+        requestAnimationFrame(() => {
+          if (this.s.rough !== review) return
+          const scroll = document.querySelector<HTMLElement>('.track-scroll')
+          if (!scroll) return
+          const gutter = document.querySelector('.track-title')?.clientWidth ?? 206
+          const width = scroll.clientWidth - gutter
+          const x = (time / this.p.timebase) * this.s.zoom
+          if (x < scroll.scrollLeft || x >= scroll.scrollLeft + width - 10)
+            scroll.scrollLeft = Math.max(0, x - width * 0.3)
+        })
+      })
+      this.patch({
+        rough: review,
+        selected: [key],
+        target: track.id,
+        inspector: false,
+        picking: undefined,
+        toast: undefined,
+      })
+      this.revealTrack(track.id)
+      void review.analyze()
+    } catch (e) {
+      this.fail(e)
+    }
   }
   editText = (key: string, focus = true) => {
     const item = findClip(this.p, key)
@@ -811,6 +985,9 @@ class Editor {
   }
   requestNew = () => this.guard(() => this.patch({ modal: 'new' }))
   reset(p: Project, path?: string, revision?: string, recoveryKey?: string) {
+    this.s.rough?.close()
+    this.s.speech?.close()
+    this.roughMarks.clear()
     this.gesture = undefined
     this.deck.reset()
     clearTextCache()

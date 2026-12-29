@@ -27,6 +27,23 @@ enum Start {
     Exact,
 }
 
+// Round down once to the microsecond accepted by -ss. An exact keyframe
+// boundary must not force decoding the entire preceding GOP. The returned
+// PTS is still verified before any picture may reach the viewer.
+fn exact_seek_us(tick: i64) -> i64 {
+    tick.max(0) * 1_000_000 / T
+}
+
+// More threads shorten long HD GOPs, but also retain more reference
+// frames. Do not expand decoder queues for small previews, UHD or export.
+fn decode_threads(start: Start, area: u32, cores: impl FnOnce() -> usize) -> &'static str {
+    if start == Start::Exact && (1280 * 720..=1920 * 1080).contains(&area) && cores() >= 8 {
+        "4"
+    } else {
+        "2"
+    }
+}
+
 struct Decoder {
     child: Child,
     pixels: Receiver<Vec<u8>>,
@@ -59,10 +76,7 @@ impl Decoder {
             2
         };
         let origin = match start {
-            Start::Keyframe => tick,
-            // The command line seek is in microseconds. Stay one project
-            // tick before the desired boundary to avoid rounding past it.
-            Start::Exact => (tick - 1).max(0),
+            Start::Keyframe | Start::Exact => tick,
             Start::Preroll => (tick - if reverse { T / 2 } else { T / 10 }).max(0),
         };
         let mut ff = command("ffmpeg")?;
@@ -75,9 +89,13 @@ impl Decoder {
             "-copyts",
             "-start_at_zero",
             "-threads",
-            "2",
+            decode_threads(start, w * h, || {
+                thread::available_parallelism().map_or(1, usize::from)
+            }),
         ]);
-        if origin > 0 {
+        if start == Start::Exact && origin > 0 {
+            ff.args(["-ss", &format!("{}us", exact_seek_us(origin))]);
+        } else if origin > 0 {
             if start == Start::Keyframe {
                 ff.arg("-noaccurate_seek");
             }
@@ -293,6 +311,8 @@ pub struct FrameAt {
     reverse: bool,
     #[serde(default)]
     aligned: bool,
+    #[serde(default)]
+    interactive: bool,
 }
 #[tauri::command]
 pub async fn decode_frame(
@@ -309,6 +329,7 @@ pub async fn decode_frame(
         height: h,
         reverse,
         aligned,
+        interactive,
     } = request;
     if !(0..=360000 * T).contains(&tick)
         || !(1..=8192).contains(&w)
@@ -330,8 +351,9 @@ pub async fn decode_frame(
         reverse,
     })?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _viewer = interactive.then(|| crate::schedule::MEDIA.viewer());
         let mut reader = stream.lock().map_err(|_| "视频请求冲突")?;
-        if aligned && !reverse {
+        if interactive && aligned && !reverse {
             reader.prime_exact(&path, w, h, tick);
         }
         reader.sample(&path, w, h, tick, reverse).map(Response::new)
@@ -346,6 +368,26 @@ pub fn release_decoder(decoders: State<'_, Decoders>, pool: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interactive_seek_rounds_down_without_crossing_keyframes() {
+        for seconds in [0, 1, 6, 359_999, 360_000] {
+            let key = seconds * T;
+            assert_eq!(exact_seek_us(key), seconds * 1_000_000);
+            for delta in [1, 2, 7999, 8000, 8001] {
+                let pts = key + delta;
+                let us = exact_seek_us(pts);
+                assert!(us * T <= pts * 1_000_000 && (us + 1) * T > pts * 1_000_000);
+            }
+        }
+        assert_eq!(decode_threads(Start::Exact, 1920 * 1080, || 10), "4");
+        assert_eq!(decode_threads(Start::Exact, 1920 * 1080, || 4), "2");
+        for area in [640 * 360, 3840 * 2160] {
+            assert_eq!(decode_threads(Start::Exact, area, || 10), "2");
+        }
+        for start in [Start::Preroll, Start::Keyframe] {
+            assert_eq!(decode_threads(start, 1920 * 1080, || 10), "2");
+        }
+    }
     #[test]
     fn fast_preview_requires_an_exact_timestamp_and_matches_sequential_pixels() {
         let a = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/A.mp4");

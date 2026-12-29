@@ -11,6 +11,9 @@ mod frames;
 mod mix;
 mod projects;
 mod proxy;
+mod schedule;
+mod silence;
+mod speech;
 mod subtitles;
 use tauri::{Emitter, Manager};
 
@@ -44,6 +47,7 @@ fn main() {
             if background {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
+            speech::models::configure(app.handle());
             let window = app
                 .get_webview_window("main")
                 .ok_or("工作台窗口初始化失败")?;
@@ -91,6 +95,8 @@ fn main() {
         .on_menu_event(desktop::handle_menu)
         .manage(desktop::Incoming::default())
         .manage(proxy::Proxies::default())
+        .manage(silence::Scans::default())
+        .manage(speech::Jobs::default())
         .manage(decode::Decoders::default())
         .manage(export::Jobs::default())
         .invoke_handler(tauri::generate_handler![
@@ -101,6 +107,14 @@ fn main() {
             decode::decode_frame,
             decode::release_decoder,
             analysis::analyze_media,
+            silence::check_audio_source,
+            silence::scan_silence,
+            silence::cancel_silence,
+            speech::models::speech_models,
+            speech::models::attach_speech_model,
+            speech::models::forget_speech_model,
+            speech::cancel_speech,
+            speech::timeline::transcribe_speech,
             audio::audio_window,
             engine::capabilities,
             engine::probe_media,
@@ -145,6 +159,8 @@ fn main() {
             }
             tauri::RunEvent::Exit => {
                 app.state::<proxy::Proxies>().cancel(None);
+                app.state::<silence::Scans>().cancel(None);
+                app.state::<speech::Jobs>().cancel(None);
                 app.state::<export::Jobs>().stop_all();
                 app.state::<decode::Decoders>().close(None);
             }

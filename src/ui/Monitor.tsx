@@ -1,3 +1,4 @@
+import { SpeechPreview } from './Speech'
 import { PreviewBar } from './PreviewDialog'
 import { SafeGuides } from './CanvasDialog'
 import { CanvasControls } from './CanvasControls'
@@ -40,7 +41,8 @@ function Screen() {
         style={{ aspectRatio: width + '/' + height }}
       />
       {!asset && s.guides && <SafeGuides width={width} height={height} />}
-      {!s.checkingMedia && <CanvasControls />}
+      {!s.checkingMedia && !s.rough && !s.speechOpen && <CanvasControls />}
+      {!asset && !s.checkingMedia && s.speechOpen && s.speech && <SpeechPreview review={s.speech} />}
       {s.checkingMedia ? (
         <div className="screen-msg">
           <LoaderCircle className="spinner" size={22} />

@@ -105,6 +105,19 @@ export class MediaPool {
     }
     return reader
   }
+  private cut?: { reader: AvcReader; at: number }
+  anticipate(time: number, at: number, next?: Layer) {
+    if (this.cut && (time >= this.cut.at || next)) {
+      this.cut.reader.cancelCut()
+      this.cut = undefined
+    }
+    const a = next?.asset
+    if (!next || a?.kind !== 'video' || a.width * a.height > 1920 * 1080 || previews.selected(a)) return
+    const reader = this.avc.get(a.fingerprint)
+    if (reader?.primeCut(next.id, next.sourceTime)) {
+      this.cut = { reader, at }
+    }
+  }
   private ahead = new NextFrames((image) => this.planeBuffers?.recycle(image))
   prepare(layers: Layer[], playing = false, following: Layer[] = []) {
     if (!desktop || !this.preview) return
@@ -204,6 +217,7 @@ export class MediaPool {
       pool,
       slot: this.preview ? layer.id : layer.id + '-' + a.fingerprint,
       tick: layer.sourceTime,
+      interactive: this.preview,
       width,
       height,
       reverse: layer.rate < 0,
@@ -410,7 +424,11 @@ export class MediaPool {
     return el
   }
   pause(active = new Set<string>()) {
-    if (!active.size) this.ahead.clear()
+    if (!active.size) {
+      this.cut?.reader.cancelCut()
+      this.cut = undefined
+      this.ahead.clear()
+    }
     for (const reader of this.avc.values()) reader.releaseInactive(active)
     for (const [id, slot] of this.slots)
       if (!active.has(id)) {
@@ -430,6 +448,7 @@ export class MediaPool {
     this.slots.delete(id)
   }
   close() {
+    this.cut = undefined
     this.ahead.clear()
     this.release()
     for (const reader of this.avc.values()) reader.close()

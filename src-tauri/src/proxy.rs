@@ -414,6 +414,7 @@ pub async fn build_preview(
     }
     let task_root = root.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
+        let _slot = crate::schedule::MEDIA.background(Some(&cancel))?;
         render(&task_root, request, &cancel, |s| {
             let _ = progress.send(s);
         })

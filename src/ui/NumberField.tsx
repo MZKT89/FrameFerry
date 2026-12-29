@@ -12,9 +12,20 @@ export interface NumberProps {
   unit?: string
   change: (n: number, preview: boolean) => void
   activate?: () => void
+  cancelDrag?: (original: number) => void
 }
 /** One history entry per drag, Escape restores both the field and the preview. */
-export function NumberField({ label, value, min, max, step = 1, unit, change, activate }: NumberProps) {
+export function NumberField({
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  unit,
+  change,
+  activate,
+  cancelDrag,
+}: NumberProps) {
   const [input, set] = useState<string>()
   const cancel = useRef(false)
   const text = (n: number) => String(+n.toFixed(3))
@@ -40,7 +51,7 @@ export function NumberField({ label, value, min, max, step = 1, unit, change, ac
               change(next, true)
             },
             () => change(next, false),
-            E.cancelPreview,
+            () => (cancelDrag ? cancelDrag(value) : E.cancelPreview()),
             3,
             () => {
               el.focus()
@@ -56,7 +67,7 @@ export function NumberField({ label, value, min, max, step = 1, unit, change, ac
         }}
         onChange={(e) => set(e.target.value)}
         onBlur={(e) => {
-          const raw = e.target.value.trim().replace('，', '.').replace('−', '-')
+          const raw = e.target.value.replace('，', '.').normalize('NFKC').trim().replace('−', '-')
           set(undefined)
           if (cancel.current || input === undefined || raw === text(value)) return
           const n = Number(raw)
@@ -67,7 +78,7 @@ export function NumberField({ label, value, min, max, step = 1, unit, change, ac
           change(limit(n), false)
         }}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return
+          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
           if (e.key === 'Escape') cancel.current = true
           if (e.key === 'Escape' || e.key === 'Enter') e.currentTarget.blur()
           if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -89,8 +100,18 @@ export function NumberField({ label, value, min, max, step = 1, unit, change, ac
 export function RangeField(props: NumberProps) {
   const { label, value, min, max, step, change, activate } = props
   const dragging = useRef(false),
+    cancelled = useRef(false),
+    original = useRef(value),
     latest = useRef(value)
+  function cancel() {
+    if (!dragging.current) return
+    dragging.current = false
+    cancelled.current = true
+    if (props.cancelDrag) props.cancelDrag(original.current)
+    else E.cancelPreview()
+  }
   function commit() {
+    cancelled.current = false
     if (!dragging.current) return
     dragging.current = false
     if (E.previewing) change(latest.current, false)
@@ -105,6 +126,10 @@ export function RangeField(props: NumberProps) {
         step={step ?? 1}
         value={value}
         onPointerDown={(e) => {
+          if (e.button !== 0) return
+          if (props.cancelDrag) e.currentTarget.focus({ preventScroll: true })
+          cancelled.current = false
+          original.current = value
           dragging.current = true
           e.currentTarget.setPointerCapture(e.pointerId)
           activate?.()
@@ -112,17 +137,16 @@ export function RangeField(props: NumberProps) {
         onPointerUp={commit}
         onBlur={commit}
         onPointerCancel={() => {
-          dragging.current = false
-          E.cancelPreview()
+          cancel()
+          cancelled.current = false
         }}
         onKeyDown={(e) => {
+          if (props.cancelDrag && !dragging.current && ['Escape', 'p', 'P', 'k', 'K'].includes(e.key)) return
           e.stopPropagation()
-          if (e.key === 'Escape') {
-            dragging.current = false
-            E.cancelPreview()
-          }
+          if (e.key === 'Escape') cancel()
         }}
         onChange={(e) => {
+          if (cancelled.current) return
           latest.current = +e.target.value
           change(latest.current, dragging.current)
         }}

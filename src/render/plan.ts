@@ -114,6 +114,29 @@ function pushSegment<T extends Segment>(list: T[], c: T) {
     if (last.mix) last.mix = { ...last.mix, offset: 0, length: last.duration }
   } else list.push(c)
 }
+export function appendAudio(
+  lane: Segment[],
+  clip: Clip,
+  a: Asset,
+  source: number,
+  start: Tick,
+  from: Tick,
+  to: Tick,
+) {
+  // areverse buffers its entire input. Bound the span to 24 s of source.
+  const block = clip.reverse ? Math.floor((24 * T * clip.speed[1]) / clip.speed[0]) : to - from
+  for (let at = from; at < to; at += block) {
+    const duration = Math.min(block, to - at)
+    pushSegment(lane, {
+      mix: mixFor(clip, at - clip.start),
+      source,
+      start: at - start,
+      duration,
+      ...audioRange(clip, at - clip.start, duration, a.duration),
+    })
+  }
+}
+
 function canvasSize(p: Project, s: Settings, a: Asset): [number, number] | undefined {
   const { width, height } = p.sequence
   if (a.width * height === a.height * width && s.width * height === s.height * width) return
@@ -231,18 +254,7 @@ export function buildPlan(p: Project, settings: Settings) {
         }
       }
       if (a.channels && hasSound(track, clip) && (!solo || track.solo)) {
-        // areverse buffers its entire input. Bound the span to 24 s of source.
-        const block = clip.reverse ? Math.floor((24 * T * clip.speed[1]) / clip.speed[0]) : to - from
-        for (let at = from; at < to; at += block) {
-          const duration = Math.min(block, to - at)
-          pushSegment(lane, {
-            mix: mixFor(clip, at - clip.start),
-            source: use(a),
-            start: at - start,
-            duration,
-            ...audioRange(clip, at - clip.start, duration, a.duration),
-          })
-        }
+        appendAudio(lane, clip, a, use(a), start, from, to)
       }
     }
     for (const c of lane) audio.push(c)

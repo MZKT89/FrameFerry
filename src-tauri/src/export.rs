@@ -23,6 +23,7 @@ use std::{
 use tauri::{ipc::Channel, AppHandle, Manager, State};
 use uuid::Uuid;
 mod ranges;
+mod runs;
 use ranges::CompositeRange;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -134,13 +135,21 @@ impl Drop for Temp {
 }
 impl Temp {
     pub fn create(target: &Path, ext: &str) -> Fallible<Self> {
+        Self::create_with(target, ext, &[])
+    }
+    fn create_with(target: &Path, ext: &str, data: &[u8]) -> Fallible<Self> {
+        use std::io::Write;
         let path = target.with_file_name(format!(".frameferry-{}.{ext}", Uuid::new_v4()));
-        fs::OpenOptions::new()
+        let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)
             .map_err(|_| "无法在目标目录写入，请检查权限并另选位置")?;
-        Ok(Self(path))
+        let saved = Self(path);
+        let written = file.write_all(data);
+        drop(file);
+        written.map_err(|_| "无法写入导出任务，请检查磁盘空间")?;
+        Ok(saved)
     }
 }
 fn sec(t: i64) -> String {
@@ -263,13 +272,13 @@ fn same_file(a: &Path, b: &Path) -> bool {
     same_file::is_same_file(a, b).unwrap_or(false)
 }
 
-fn add_input(cmd: &mut Command, source: &Source, clip: &Segment, visual: bool) {
+fn add_input(cmd: &mut Command, source: &Source, clip: &Segment, visual: bool, span: i64) {
     if visual && source.kind == "image" {
         cmd.args(["-loop", "1", "-framerate", "30"]);
     } else if clip.source_in > 0 {
         cmd.args(["-ss", &sec(clip.source_in)]);
     }
-    let length = clip.tempo.as_ref().map_or(clip.duration, |t| t.input);
+    let length = clip.tempo.as_ref().map_or(span, |t| t.input);
     cmd.args(["-threads", "2", "-t", &sec(length + T)]);
     input(cmd, &source.path);
 }
@@ -281,13 +290,146 @@ fn black(filters: &mut Vec<String>, streams: &mut Vec<String>, plan: &Plan, coun
     filters.push(format!("color=c=black:s={}x{}:r={},trim=end_frame={count},settb=1/{},setpts=N,format=yuv420p,{TAG_SDR}{label}",plan.width,plan.height,plan.fps,plan.fps));
     streams.push(label);
 }
+/// The exact same clip, gain, silence, lane and limiter graph feeds both
+/// the final movie and timeline transcription.
+fn audio_graph(
+    cmd: &mut Command,
+    filters: &mut Vec<String>,
+    sources: &[Source],
+    clips: &[Segment],
+    fps: i64,
+    samples: i64,
+    mut input_index: usize,
+) -> Fallible<()> {
+    let mut audio = Vec::new();
+    // Pack non-overlapping slices into lanes with streamed silence for gaps.
+    // A separate adelay per clip would allocate one long ring buffer per cut.
+    let mut ordered = runs::runs(clips, fps, false);
+    ordered.sort_by_key(|run| run.first.start);
+    let mut lanes: Vec<(i64, Vec<String>)> = Vec::new();
+    for run in ordered {
+        let c = run.first;
+        let start = until_sample(c.start);
+        let end = until_sample(c.start + run.duration);
+        if end <= start {
+            continue;
+        }
+        let i = lanes
+            .iter()
+            .position(|(last, _)| *last <= start)
+            .unwrap_or_else(|| {
+                lanes.push((0, Vec::new()));
+                lanes.len() - 1
+            });
+        let (last, parts) = &mut lanes[i];
+        if start > *last {
+            let blank = format!("[silence{input_index}]");
+            let gap = start - *last;
+            filters.push(format!("anullsrc=r=48000:cl=stereo,atrim=end_sample={gap},aformat=sample_fmts=fltp,asetpts=N/SR/TB{blank}"));
+            parts.push(blank);
+        }
+        add_input(cmd, &sources[c.source], c, false, run.input);
+        let label = format!("[a{input_index}]");
+        let len = end - start;
+        let chain = if let Some(expr) = run.select {
+            let span = until_sample(run.input);
+            let block = until_sample(run.unit);
+            let full = crate::audio::filters(None, span)?;
+            format!("{full},apad=whole_len={span},asetnsamples=n={block}:p=0,aselect='{expr}',asetpts=N/SR/TB")
+        } else {
+            crate::audio::filters(c.tempo.as_ref(), len)?
+        };
+        let gain = match &c.mix {
+            Some(mix) => mix.filter(c.duration)?,
+            None => String::new(),
+        };
+        filters.push(format!("[{input_index}:a:0]{chain}{gain},apad=whole_len={len},atrim=end_sample={len},asetpts=N/SR/TB{label}"));
+        parts.push(label);
+        *last = end;
+        input_index += 1;
+    }
+    for (i, (_, parts)) in lanes.into_iter().enumerate() {
+        let lane = format!("[lane{i}]");
+        filters.push(format!(
+            "{}concat=n={}:v=0:a=1,asetpts=N/SR/TB{lane}",
+            parts.join(""),
+            parts.len()
+        ));
+        audio.push(lane);
+    }
+    if audio.is_empty() {
+        filters.push(format!(
+            "anullsrc=r=48000:cl=stereo,atrim=end_sample={samples}[outa]"
+        ));
+    } else {
+        filters.push(format!("{}amix=inputs={}:normalize=0:dropout_transition=0,alimiter=limit=0.97:attack=5:release=60:level=false:latency=true,apad=whole_len={samples},atrim=end_sample={samples},asetpts=N/SR/TB[outa]",audio.join(""),audio.len()));
+    }
+    Ok(())
+}
+
+fn install_graph(cmd: &mut Command, filters: &[String], output: &Path) -> Fallible<Option<Temp>> {
+    // Large, typed filter graphs may exceed a single platform argument.
+    // Keep the exclusive temporary file alive only for this encoder attempt.
+    let graph = filters.join(";");
+    Ok(if graph.len() > 16 * 1024 {
+        let file = Temp::create_with(output, "ffgraph", graph.as_bytes())?;
+        cmd.arg("-/filter_complex").arg(&file.0);
+        Some(file)
+    } else {
+        cmd.args(["-filter_complex", &graph]);
+        None
+    })
+}
+
+pub(crate) fn speech_pcm(
+    sources: &[Source],
+    clips: &[Segment],
+    fps: i64,
+    duration: i64,
+    work: &Path,
+    stop: &AtomicBool,
+) -> Fallible<Vec<u8>> {
+    let mut cmd = command("ffmpeg")?;
+    cmd.args([
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-filter_complex_threads",
+        "2",
+    ]);
+    let samples = until_sample(duration);
+    let mut filters = Vec::new();
+    audio_graph(&mut cmd, &mut filters, sources, clips, fps, samples, 0)?;
+    let _script = install_graph(&mut cmd, &filters, &work.join("mix"))?;
+    cmd.args([
+        "-map",
+        "[outa]",
+        "-ar",
+        "16000",
+        "-ac",
+        "1",
+        "-c:a",
+        "pcm_s16le",
+        "-f",
+        "s16le",
+        "pipe:1",
+    ]);
+    crate::engine::capture_with_cancel(
+        &mut cmd,
+        (samples as u64 / 3 + 64) * 2,
+        (duration / T) as u64 * 3 + 60,
+        Some(stop),
+    )
+}
+
 fn compile(
     cmd: &mut Command,
     p: &Plan,
     colors: &[String],
     output: &Path,
     encoder: &str,
-) -> Fallible<()> {
+) -> Fallible<Option<Temp>> {
     let mut filters = Vec::new();
     let mut streams = Vec::new();
     let mut input_index = 0;
@@ -334,9 +476,10 @@ fn compile(
     }
     if !p.composite || p.mixed() {
         let direct = if p.mixed() { "[direct]" } else { "[outv]" };
-        for c in &p.video {
+        for run in runs::runs(&p.video, fps, true) {
+            let c = run.first;
             let start = until_frame(c.start, fps);
-            let end = until_frame(c.start + c.duration, fps);
+            let end = until_frame(c.start + run.duration, fps);
             if start < previous {
                 return Err("发现重叠画面，请重新检查时间线".into());
             }
@@ -345,11 +488,15 @@ fn compile(
                 continue;
             }
             black(&mut filters, &mut streams, p, start - previous);
-            add_input(cmd, &p.sources[c.source], c, true);
+            add_input(cmd, &p.sources[c.source], c, true, run.input);
             let label = format!("[v{input_index}]");
             let fit = p.fit_picture(c, &colors[c.source]);
+            let select = run
+                .select
+                .map(|expr| format!("select='{expr}',"))
+                .unwrap_or_default();
             filters.push(format!(
-            "[{input_index}:V:0]setpts=PTS-STARTPTS,fps={fps}:start_time=0:round=up,{fit},tpad=stop_mode=clone:stop_duration=1,trim=end_frame={count},settb=1/{fps},setpts=N{label}"));
+            "[{input_index}:V:0]setpts=PTS-STARTPTS,fps={fps}:start_time=0:round=up,{select}{fit},tpad=stop_mode=clone:stop_duration=1,trim=end_frame={count},settb=1/{fps},setpts=N{label}"));
             streams.push(label);
             previous = end;
             input_index += 1;
@@ -373,7 +520,7 @@ fn compile(
             if stop <= start {
                 return Err("画中画短于一帧，请调整输出帧率".into());
             }
-            add_input(cmd, &p.sources[c.source], c, true);
+            add_input(cmd, &p.sources[c.source], c, true, c.duration);
             let layer = format!("[picture{n}]");
             let dest = if n + 1 == p.overlays.len() {
                 direct.to_string()
@@ -392,65 +539,18 @@ fn compile(
             p.interleave(&mut filters);
         }
     }
-    let mut audio = Vec::new();
     let samples = frames * 48000 / fps;
-    // Pack non-overlapping slices into lanes with streamed silence for gaps.
-    // A separate adelay per clip would allocate one long ring buffer per cut.
-    let mut ordered: Vec<_> = p.audio.iter().collect();
-    ordered.sort_by_key(|c| c.start);
-    let mut lanes: Vec<(i64, Vec<String>)> = Vec::new();
-    for c in ordered {
-        let start = until_sample(c.start);
-        let end = until_sample(c.start + c.duration);
-        if end <= start {
-            continue;
-        }
-        let i = lanes
-            .iter()
-            .position(|(last, _)| *last <= start)
-            .unwrap_or_else(|| {
-                lanes.push((0, Vec::new()));
-                lanes.len() - 1
-            });
-        let (last, parts) = &mut lanes[i];
-        if start > *last {
-            let blank = format!("[silence{input_index}]");
-            let gap = start - *last;
-            filters.push(format!("anullsrc=r=48000:cl=stereo,atrim=end_sample={gap},aformat=sample_fmts=fltp,asetpts=N/SR/TB{blank}"));
-            parts.push(blank);
-        }
-        add_input(cmd, &p.sources[c.source], c, false);
-        let label = format!("[a{input_index}]");
-        let len = end - start;
-        let chain = crate::audio::filters(c.tempo.as_ref(), len)?;
-        let gain = match &c.mix {
-            Some(mix) => mix.filter(c.duration)?,
-            None => String::new(),
-        };
-        filters.push(format!("[{input_index}:a:0]{chain}{gain},apad=whole_len={len},atrim=end_sample={len},asetpts=N/SR/TB{label}"));
-        parts.push(label);
-        *last = end;
-        input_index += 1;
-    }
-    for (i, (_, parts)) in lanes.into_iter().enumerate() {
-        let lane = format!("[lane{i}]");
-        filters.push(format!(
-            "{}concat=n={}:v=0:a=1,asetpts=N/SR/TB{lane}",
-            parts.join(""),
-            parts.len()
-        ));
-        audio.push(lane);
-    }
-    if audio.is_empty() {
-        filters.push(format!(
-            "anullsrc=r=48000:cl=stereo,atrim=end_sample={samples}[outa]"
-        ));
-    } else {
-        filters.push(format!("{}amix=inputs={}:normalize=0:dropout_transition=0,alimiter=limit=0.97:attack=5:release=60:level=false:latency=true,apad=whole_len={samples},atrim=end_sample={samples},asetpts=N/SR/TB[outa]",audio.join(""),audio.len()));
-    }
+    audio_graph(
+        cmd,
+        &mut filters,
+        &p.sources,
+        &p.audio,
+        fps,
+        samples,
+        input_index,
+    )?;
+    let script = install_graph(cmd, &filters, output)?;
     cmd.args([
-        "-filter_complex",
-        &filters.join(";"),
         "-map",
         "[outv]",
         "-map",
@@ -491,7 +591,7 @@ fn compile(
         "mp4",
     ])
     .arg(output);
-    Ok(())
+    Ok(script)
 }
 
 pub fn run_progress(
@@ -744,7 +844,7 @@ fn render(
     let temp = Temp::create(target, "mp4")?;
     let encode = |name: &str| -> Fallible<()> {
         let mut cmd = command("ffmpeg")?;
-        compile(&mut cmd, p, &colors, &temp.0, name)?;
+        let _script = compile(&mut cmd, p, &colors, &temp.0, name)?;
         run_progress(
             &mut cmd,
             cancel,
@@ -1074,6 +1174,99 @@ mod tests {
         p.video.clear();
         p.validate().unwrap();
         assert_eq!(p.pipe_frames(), p.frames());
+    }
+    #[test]
+    fn irregular_avc_aac_cuts_match_individual_inputs() {
+        let dir = std::env::current_exe()
+            .unwrap()
+            .with_file_name(format!("cut-check-{}", Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let mut p = fixture_plan();
+        let mut clip = p.video[0].clone();
+        p.duration = 0;
+        p.video.clear();
+        for (first, last) in [
+            (1, 3),
+            (6, 10),
+            (25, 33),
+            (45, 51),
+            (58, 65),
+            (74, 77),
+            (89, 94),
+            (105, 110),
+            (119, 125),
+            (130, 138),
+            (149, 159),
+            (165, 180),
+        ] {
+            clip.start = p.duration;
+            clip.source_in = first * T / 30;
+            clip.duration = (last - first) * T / 30;
+            p.video.push(clip.clone());
+            p.duration += clip.duration;
+        }
+        p.audio = p.video.clone();
+        let mut original = p.clone();
+        original.sources.push(original.sources[0].clone());
+        for clips in [&mut original.video, &mut original.audio] {
+            for clip in clips.iter_mut().skip(1).step_by(2) {
+                clip.source = 2;
+            }
+        }
+        let joined = dir.join("joined.mp4");
+        let separate = dir.join("separate.mp4");
+        assert_eq!(runs::runs(&p.video, 30, true).len(), 1);
+        assert_eq!(runs::runs(&original.video, 30, true).len(), 12);
+        for (project, path) in [(&p, &joined), (&original, &separate)] {
+            let report =
+                render(project, path, None, &AtomicBool::new(false), |_| {}, None).unwrap();
+            assert_eq!(report.frames, p.frames());
+        }
+        let decode = |path: &Path, args: &[&str]| {
+            let mut cmd = command("ffmpeg").unwrap();
+            cmd.args(["-nostdin", "-loglevel", "error"]);
+            input(&mut cmd, path);
+            cmd.args(args).arg("pipe:1");
+            capture(&mut cmd, 4 * 1024 * 1024, 15).unwrap()
+        };
+        let picture = [
+            "-an",
+            "-vf",
+            "scale=64:36:flags=area",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+        ];
+        let a = decode(&joined, &picture);
+        let b = decode(&separate, &picture);
+        assert_eq!(a.len(), p.frames() as usize * 64 * 36 * 3);
+        assert_eq!(a.len(), b.len());
+        for (a, b) in a.chunks(64 * 36 * 3).zip(b.chunks(64 * 36 * 3)) {
+            let sum: usize = a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as usize).sum();
+            assert!(sum < 2 * a.len(), "changed output frame");
+        }
+        let audio = ["-vn", "-ac", "1", "-ar", "48000", "-f", "s16le"];
+        let a = decode(&joined, &audio);
+        let b = decode(&separate, &audio);
+        assert!(a.len() >= p.frames() as usize * 3200);
+        assert_eq!(a.len(), b.len());
+        for (i, (a, b)) in a.chunks(3200).zip(b.chunks(3200)).enumerate() {
+            let diff: u64 = a
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .zip(b.as_chunks::<2>().0)
+                .map(|(x, y)| i16::from_le_bytes(*x).abs_diff(i16::from_le_bytes(*y)) as u64)
+                .sum();
+            assert!(
+                diff * 2 < 100 * a.len() as u64,
+                "audio frame {i} deviates by {diff}/1600"
+            );
+        }
+        fs::remove_file(joined).unwrap();
+        fs::remove_file(separate).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
     #[test]
     fn real_encode_and_source_protection() {

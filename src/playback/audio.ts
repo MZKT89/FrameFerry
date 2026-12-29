@@ -15,6 +15,7 @@ interface Cue {
   start: Tick
   end: Tick
 }
+export type Audition = Required<Cue>
 interface Block extends Cue {
   from: Tick
   duration: Tick
@@ -42,7 +43,7 @@ function cues(p: Project, at: Tick, source?: Asset): Cue[] {
 const chunk = T * 4
 export class Sound {
   private context?: AudioContext
-  private nodes = new Set<AudioBufferSourceNode>()
+  private nodes = new Map<AudioBufferSourceNode, GainNode>()
   private buffers = new Map<string, Promise<AudioBuffer>>()
   private epoch = 0
   private timer = 0
@@ -173,14 +174,27 @@ export class Sound {
     } else v.gain.value = mono * (c ? gainAt(c, local) : 1)
     node.connect(v)
     v.connect(this.master!)
-    this.nodes.add(node)
-    node.onended = () => {
-      node.disconnect()
-      v.disconnect()
-      this.nodes.delete(node)
+    this.nodes.set(node, v)
+    node.onended = () => this.release(node)
+    try {
+      node.start(start, offset)
+      node.stop(start + length)
+    } catch (error) {
+      this.release(node)
+      throw error
     }
-    node.start(start, offset)
-    node.stop(start + length)
+  }
+  private release(node: AudioBufferSourceNode) {
+    const gain = this.nodes.get(node)
+    if (!gain) return
+    this.nodes.delete(node)
+    // A scheduled source disconnected before its first render quantum may
+    // never get an ended callback in WebKit. Release both sides immediately
+    // and detach the PCM even when this source has not started yet.
+    node.onended = null
+    node.disconnect()
+    gain.disconnect()
+    node.buffer = null
   }
   async start(
     p: Project,
@@ -188,10 +202,14 @@ export class Sound {
     source?: Asset,
     picture?: Promise<void>,
     error?: (reason: unknown) => void,
+    audition?: Audition,
   ) {
     this.stop()
     const epoch = this.epoch
-    const queue = cues(p, at, source).map((c) => ({ ...c, from: Math.max(at, c.start) }))
+    // Limit the scheduled samples as well as the playhead. A late UI wake
+    // cannot play audio past the end of a rough-cut audition.
+    const inputs = audition ? [{ ...audition, start: audition.clip.start }] : cues(p, at, source)
+    const queue = inputs.map((c) => ({ ...c, from: Math.max(at, c.start) }))
     const ctx = this.device()
     if (!this.master) {
       const bus = (this.master = ctx.createGain())
@@ -252,11 +270,10 @@ export class Sound {
   stop() {
     this.epoch++
     clearTimeout(this.timer)
-    this.nodes.forEach((node) => {
+    for (const node of this.nodes.keys()) {
       node.stop()
-      node.disconnect()
-    })
-    this.nodes.clear()
+      this.release(node)
+    }
   }
   reset() {
     this.stop()

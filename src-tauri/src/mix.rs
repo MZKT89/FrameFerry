@@ -32,6 +32,10 @@ pub struct Mix {
 }
 
 impl Mix {
+    pub(crate) fn static_gain(&self) -> Option<f64> {
+        (self.fade_in == 0 && self.fade_out == 0 && self.keys.is_empty()).then_some(self.gain)
+    }
+
     pub fn validate(&self, duration: i64) -> Fallible<()> {
         let cap = 360000 * T;
         let gain = |v: f64| (-60.0..=18.0).contains(&v);

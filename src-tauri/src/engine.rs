@@ -10,7 +10,10 @@ use std::{
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     thread,
     time::{Duration, Instant, UNIX_EPOCH},
 };
@@ -19,6 +22,50 @@ use tauri::{AppHandle, Manager};
 pub type Fallible<T> = Result<T, String>;
 pub const T: i64 = 240_000;
 pub const FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpeg,mpegts,flv,wav,aiff,mp3,aac,flac,ogg,caf,image2,image2pipe,png_pipe,jpeg_pipe,webp_pipe,bmp_pipe,tiff_pipe";
+// Prefer a completed local build in development too. A different build of
+// FFmpeg can spend longer loading its dynamic libraries than reading a frame.
+// The release binary never searches the checkout.
+#[cfg(all(debug_assertions, target_os = "macos"))]
+fn current_media_stamp(stamp: &str, arch: &str) -> bool {
+    let parts: Vec<_> = stamp.split_whitespace().collect();
+    parts.len() == 5
+        && parts[2] == arch
+        && parts[4]
+            == format!(
+                "{:x}",
+                Sha256::digest(include_bytes!("../../scripts/build-media.sh"))
+            )
+}
+
+#[cfg(all(debug_assertions, target_os = "macos"))]
+fn project_media_dir() -> Option<&'static Path> {
+    use std::{os::unix::fs::PermissionsExt, sync::OnceLock};
+    static PAIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PAIR.get_or_init(|| {
+        if std::env::var_os("FRAMEFERRY_SYSTEM_MEDIA").as_deref() == Some(OsStr::new("1")) {
+            return None;
+        }
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.tools/media-local");
+        let stamp = std::fs::read_to_string(base.join(".complete")).ok()?;
+        let arch = match std::env::consts::ARCH {
+            "aarch64" => "arm64",
+            other => other,
+        };
+        if !current_media_stamp(&stamp, arch) {
+            return None;
+        }
+        let dir = base.join("bin");
+        for name in ["ffmpeg", "ffprobe"] {
+            let file = dir.join(name).symlink_metadata().ok()?;
+            if !file.is_file() || file.permissions().mode() & 0o111 == 0 || file.len() == 0 {
+                return None;
+            }
+        }
+        Some(dir)
+    })
+    .as_deref()
+}
+
 pub fn tool(name: &str) -> Fallible<PathBuf> {
     let binary = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let mut dirs = Vec::new();
@@ -26,6 +73,12 @@ pub fn tool(name: &str) -> Fallible<PathBuf> {
         if let Some(dir) = path.parent() {
             dirs.push(dir.to_path_buf());
             dirs.push(dir.join("../Resources/bin"));
+        }
+    }
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    if matches!(name, "ffmpeg" | "ffprobe") {
+        if let Some(dir) = project_media_dir() {
+            dirs.push(dir.to_path_buf());
         }
     }
     if cfg!(target_os = "macos") {
@@ -67,6 +120,20 @@ pub fn input(cmd: &mut Command, path: &Path) {
 }
 
 pub fn capture(cmd: &mut Command, max_bytes: u64, timeout: u64) -> Fallible<Vec<u8>> {
+    capture_with_cancel(cmd, max_bytes, timeout, None)
+}
+
+pub(crate) fn capture_with_cancel(
+    cmd: &mut Command,
+    max_bytes: u64,
+    timeout: u64,
+    cancel: Option<&AtomicBool>,
+) -> Fallible<Vec<u8>> {
+    let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::SeqCst));
+    const STOPPED: &str = "已取消读取媒体";
+    if cancelled() {
+        return Err(STOPPED.into());
+    }
     let mut child = cmd
         .spawn()
         .map_err(|_| "媒体工具启动失败，请确认执行权限")?;
@@ -88,13 +155,17 @@ pub fn capture(cmd: &mut Command, max_bytes: u64, timeout: u64) -> Fallible<Vec<
     let result = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status.success()),
-            Ok(None) if start.elapsed() < Duration::from_secs(timeout) => {
+            Ok(None) if !cancelled() && start.elapsed() < Duration::from_secs(timeout) => {
                 thread::sleep(Duration::from_millis(8))
             }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                break Err("读取媒体超时，请检查文件或外置磁盘");
+                break Err(if cancelled() {
+                    STOPPED
+                } else {
+                    "读取媒体超时，请检查文件或外置磁盘"
+                });
             }
         }
     };
@@ -152,6 +223,10 @@ pub fn fingerprint(path: &Path) -> Fallible<(u64, f64, String)> {
     Ok((size, mtime, format!("{:x}", digest.finalize())))
 }
 pub fn metadata(path: &Path) -> Fallible<Value> {
+    metadata_with_cancel(path, None)
+}
+
+pub(crate) fn metadata_with_cancel(path: &Path, cancel: Option<&AtomicBool>) -> Fallible<Value> {
     let mut ff = command("ffprobe")?;
     ff.args([
         "-v",
@@ -162,7 +237,7 @@ pub fn metadata(path: &Path) -> Fallible<Value> {
         "json",
     ]);
     input(&mut ff, path);
-    let data = capture(&mut ff, 4_194_304, 30)?;
+    let data = capture_with_cancel(&mut ff, 4_194_304, 30, cancel)?;
     serde_json::from_slice(&data).map_err(|_| "无法解析媒体流".into())
 }
 pub fn decimal(v: &Value) -> f64 {
@@ -520,6 +595,38 @@ pub fn sample_paths(app: AppHandle) -> Fallible<Vec<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    #[test]
+    fn debug_media_requires_current_build_and_architecture() {
+        let hash = Sha256::digest(include_bytes!("../../scripts/build-media.sh"));
+        let stamp = format!("7.1.6 rev arm64 13.0 {hash:x}\n");
+        assert!(current_media_stamp(&stamp, "arm64"));
+        assert!(!current_media_stamp(&stamp, "x86_64"));
+        assert!(!current_media_stamp("7.1.6 rev arm64 13.0 old", "arm64"));
+        assert!(!current_media_stamp("7.1.6 rev arm64", "arm64"));
+    }
+    #[test]
+    fn stop_a_blocked_probe_before_its_timeout() {
+        // The writer stays open without a header, as on a stalled input.
+        // No file, shell or external service is involved.
+        let mut probe = command("ffprobe").unwrap();
+        probe
+            .args(["-v", "error", "-f", "mov", "-i", "pipe:0"])
+            .stdin(Stdio::piped());
+        let cancel = AtomicBool::new(false);
+        let start = Instant::now();
+        let result = thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(120));
+                cancel.store(true, Ordering::SeqCst);
+            });
+            capture_with_cancel(&mut probe, 4096, 3, Some(&cancel))
+        });
+        eprintln!("cancelled probe in {} ms", start.elapsed().as_millis());
+        assert_eq!(result.unwrap_err(), "已取消读取媒体");
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
     #[test]
     fn probe_reuse_requires_same_path_fingerprint_and_timestamp() {
         let mut recent = ProbeCache::default();

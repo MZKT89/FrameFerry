@@ -1,7 +1,7 @@
 {
   "name": "frameferry",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "engines": {
     "node": ">=22.12"
@@ -13,11 +13,12 @@
     "desktop": "bash scripts/desktop.sh dev",
     "package": "bash scripts/package.sh",
     "media:build": "bash scripts/build-media.sh",
+    "speech:build": "bash scripts/build-speech.sh",
     "licenses": "node scripts/licenses.mjs --manifest",
     "native:test": "bash scripts/cargo.sh test --locked --manifest-path src-tauri/Cargo.toml",
     "check": "npm run build && npm test && npm run native:test",
-    "format": "prettier --write src tests scripts/licenses.mjs vite.config.ts vitest.config.ts index.html && bash scripts/cargo.sh fmt --manifest-path src-tauri/Cargo.toml",
-    "format:check": "prettier --check src tests scripts/licenses.mjs vite.config.ts vitest.config.ts index.html && bash scripts/cargo.sh fmt --manifest-path src-tauri/Cargo.toml --check",
+    "format": "prettier --write src tests scripts/licenses.mjs scripts/bundle-speech.mjs vite.config.ts vitest.config.ts index.html && bash scripts/cargo.sh fmt --manifest-path src-tauri/Cargo.toml",
+    "format:check": "prettier --check src tests scripts/licenses.mjs scripts/bundle-speech.mjs vite.config.ts vitest.config.ts index.html && bash scripts/cargo.sh fmt --manifest-path src-tauri/Cargo.toml --check",
     "lint:native": "bash scripts/cargo.sh clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings"
   },
   "dependencies": {

@@ -1,0 +1,182 @@
+.caption-controls {
+  margin: 0 12px 10px;
+  gap: 3px;
+  flex: none;
+}
+.caption-controls .caption-search {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+.caption-controls .caption-search .btn {
+  width: 20px;
+  min-width: 20px;
+  height: 23px;
+  min-height: 23px;
+}
+.caption-controls .caption-search input {
+  padding-inline: 3px;
+  min-width: 0;
+}
+.caption-controls .caption-search > svg {
+  flex: none;
+}
+.caption-batch {
+  padding: 9px 11px;
+  background: #16191e;
+  border-block: 1px solid var(--line);
+  margin-bottom: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: auto;
+  min-height: 36px;
+  flex-shrink: 0;
+}
+.caption-batch input,
+.caption-batch select {
+  width: 100%;
+  min-width: 0;
+  font-size: 12px;
+  height: 27px;
+  padding: 0 6px;
+}
+.caption-batch select {
+  color: var(--quiet);
+  border-radius: 5px;
+}
+.batch-scope .btn.labeled {
+  font-size: 12px;
+  min-height: 27px;
+  padding: 0 8px;
+  flex: none;
+}
+.batch-scope select {
+  width: auto;
+  flex: 1;
+  max-width: 118px;
+}
+.caption-shift {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr 1fr;
+  gap: 5px;
+}
+.caption-shift input {
+  font-family: var(--mono);
+  text-align: center;
+}
+.batch-status {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+.batch-status.issue {
+  color: var(--gold);
+}
+.caption-foot .muted {
+  font-size: 11px;
+}
+.subtitle-list .cue-card.current {
+  box-shadow: inset 3px 0 var(--mint);
+}
+.cue-card.editing {
+  display: flex;
+  padding: 6px 9px;
+  gap: 3px;
+}
+.caption-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+}
+.caption-inline textarea {
+  line-height: 1.4;
+  width: 100%;
+  border: 1px solid var(--outline);
+  font-size: 13px;
+  color: var(--text);
+  user-select: text;
+  min-height: 0;
+  flex: 1;
+  padding: 4px;
+  resize: none;
+}
+.cue-card .caption-inline .row {
+  gap: 2px;
+}
+.caption-inline .btn.labeled {
+  font-size: 11px;
+  min-height: 24px;
+  padding: 0 6px;
+}
+.caption-inline .btn.icon {
+  min-height: 24px;
+  width: 27px;
+}
+.subtitle-tools .btn.labeled {
+  padding-inline: 8px;
+}
+.bin:has(.caption-controls) {
+  container-type: size;
+}
+@container (max-width:290px) {
+  .subtitle-tools.row {
+    padding-inline: 9px;
+    gap: 3px;
+  }
+  .subtitle-tools.row .btn.labeled {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  .subtitle-tools .btn.icon {
+    width: 26px;
+    min-width: 26px;
+  }
+  .batch-scope .btn.labeled {
+    padding-inline: 5px;
+  }
+  .caption-batch {
+    padding-inline: 8px;
+  }
+  .cue-card .row {
+    gap: 6px;
+  }
+}
+@container (max-height:330px) {
+  .caption-batch {
+    gap: 4px;
+    padding-block: 6px;
+    margin-bottom: 5px;
+  }
+  .subtitle-tools.row {
+    padding-block: 6px;
+  }
+  .caption-controls {
+    margin-bottom: 5px;
+  }
+  .caption-foot.row {
+    padding-block: 2px;
+  }
+}
+@container (max-height:250px) {
+  .caption-foot.row:has(.btn) {
+    display: none;
+  }
+  .caption-batch {
+    max-height: 89px;
+  }
+}
+
+.cue-card mark {
+  background: #f9bf4533;
+  color: #ffdb8d;
+  border-radius: 2px;
+}
+.bin:has(.cue-card.editing) .caption-batch {
+  display: none;
+}

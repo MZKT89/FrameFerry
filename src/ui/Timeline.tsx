@@ -3,6 +3,7 @@ import { TransitionBadge } from './Transitions'
 import { FadePoints } from './Mixer'
 import { useRef, useEffect, useState, useMemo, memo } from 'react'
 import {
+  AudioLines,
   ChevronsDownUp,
   Link2,
   Unlink,
@@ -35,6 +36,7 @@ import {
 import { resources, type Resource } from '../adapters/media'
 import { KeyPoints } from './KeyPoints'
 import { ClipPreview } from './ClipPreview'
+import { RoughMarks } from './RoughCut'
 import { linked } from '../core/edit'
 import { AddTrack, TrackHeader, trackIcons, ClipActions, type MenuPosition, ContextMenu } from './TrackHeader'
 import { Button } from './common'
@@ -86,7 +88,7 @@ export function Ruler({ scale, offset = 0 }: { scale: number; offset?: number })
 }
 
 function Tools() {
-  const { zoom, selected, snap, compact, project: p, source } = useEditor()
+  const { zoom, selected, snap, compact, project: p, source, rough } = useEditor()
   const single = selected.length === 1
   const item = findClip(p, selected[0])
   const group = selected.some((key) => findClip(p, key)?.clip.linkId)
@@ -159,6 +161,17 @@ function Tools() {
         onClick={() => E.linkClips(false)}
       />
       <Button icon={Music2} label="分离原声" disabled={!detachable} onClick={() => E.detach()} />
+      <Button
+        className="rough-tool"
+        icon={AudioLines}
+        label="智能粗剪"
+        active={!!rough}
+        aria-pressed={!!rough}
+        disabled={!single || !!source}
+        onClick={() => (rough ? E.closeRough() : E.openRough())}
+      >
+        <span>智能粗剪</span>
+      </Button>
       <div className="grow" />
       <Button
         icon={ChevronsDownUp}
@@ -196,17 +209,25 @@ function Tools() {
     </div>
   )
 }
-function Head({ offset }: { offset: number }) {
+function Head({
+  offset,
+  width,
+  viewport,
+}: {
+  offset: number
+  width: number
+  viewport: React.RefObject<HTMLDivElement | null>
+}) {
   const { time, playing } = useDeck(),
     s = useEditor()
   const x = (s.source ? 0 : (time / T) * s.zoom) - offset
   useEffect(() => {
-    if (!playing || s.source) return
-    const scroll = document.querySelector<HTMLElement>('.track-scroll')
-    if (!scroll) return
-    const w = scroll.clientWidth - (document.querySelector('.track-title')?.clientWidth ?? 154)
-    if (x >= w - 4 || x < 0) scroll.scrollLeft = Math.max(0, offset + x - w * 0.12)
-  }, [x, offset, playing, s.source])
+    // Use the dimensions maintained by the timeline's ResizeObserver.
+    // Measuring after every timecode update forces layout during playback.
+    const scroll = viewport.current
+    if (!playing || s.source || !scroll || !width) return
+    if (x >= width - 4 || x < 0) scroll.scrollLeft = Math.max(0, offset + x - width * 0.12)
+  }, [x, offset, playing, s.source, width, viewport])
   return (
     <div className="head-layer">
       <div
@@ -247,6 +268,9 @@ const ClipView = memo(function ClipView({
 }) {
   const [menu, open] = useState<MenuPosition>()
   const width = (c.duration / T) * zoom
+  // At fit zoom each cut may be only a couple of pixels wide. Hundreds
+  // of canvas pairs still allocate image surfaces in WebKit at that size.
+  const narrow = track.clips.length >= 64 && width < 20
   const Icon = trackIcons[track.kind]
   const label =
     (c.freezeAt != null ? '定格 · ' : c.reverse ? '倒放 · ' : '') + (c.text?.content || a?.name || track.name)
@@ -257,6 +281,7 @@ const ClipView = memo(function ClipView({
       className={[
         'clip',
         track.kind,
+        narrow ? 'narrow-cut' : '',
         selected ? 'selected' : '',
         ghost ? 'moving' : '',
         a && !asset?.url && !checking ? 'lost' : '',
@@ -286,22 +311,24 @@ const ClipView = memo(function ClipView({
       }}
       title={label + ' · ' + code(c.duration, E.p.sequence.fps[0])}
     >
-      <div className="clip-name">
-        <Icon size={12} />
-        <span className="ellipsis">
-          {a && !asset?.url && !checking ? '离线 · ' : ''}
-          {label}
-        </span>
-        {width > 84 && c.speed[0] !== c.speed[1] && (
-          <span className="speed-badge">{+(c.speed[0] / c.speed[1]).toFixed(3)}×</span>
-        )}
-        {c.linkId && width > 76 && <Link2 size={12} />}
-        {width > 76 && !!a?.channels && (c.mute || track.mute || (c.pairId && track.kind === 'video')) && (
-          <VolumeX size={12} />
-        )}
-        {width > 140 && <span className="subcode mono">{code(c.duration, E.p.sequence.fps[0], true)}</span>}
-      </div>
-      {!checking && a && asset?.url && windowWidth > 0 && (
+      {!narrow && (
+        <div className="clip-name">
+          <Icon size={12} />
+          <span className="ellipsis">
+            {a && !asset?.url && !checking ? '离线 · ' : ''}
+            {label}
+          </span>
+          {width > 84 && c.speed[0] !== c.speed[1] && (
+            <span className="speed-badge">{+(c.speed[0] / c.speed[1]).toFixed(3)}×</span>
+          )}
+          {c.linkId && width > 76 && <Link2 size={12} />}
+          {width > 76 && !!a?.channels && (c.mute || track.mute || (c.pairId && track.kind === 'video')) && (
+            <VolumeX size={12} />
+          )}
+          {width > 140 && <span className="subcode mono">{code(c.duration, E.p.sequence.fps[0], true)}</span>}
+        </div>
+      )}
+      {!narrow && !checking && a && asset?.url && windowWidth > 0 && (
         <ClipPreview
           compact={compact}
           asset={a}
@@ -315,7 +342,7 @@ const ClipView = memo(function ClipView({
           muted={c.mute || track.mute}
         />
       )}
-      {c.freezeAt == null && !!a?.channels && !(c.pairId && track.kind === 'video') && (
+      {!narrow && c.freezeAt == null && !!a?.channels && !(c.pairId && track.kind === 'video') && (
         <FadePoints clip={c} selected={selected && !track.locked} zoom={zoom} />
       )}
       {selected && !track.locked && width >= 36 && <KeyPoints clip={c} zoom={zoom} />}
@@ -338,15 +365,22 @@ const ClipView = memo(function ClipView({
   )
 })
 export function Timeline() {
-  const { project: p, zoom, target, selected, marks, property, compact, checkingMedia } = useEditor()
+  const { project: p, zoom, target, selected, marks, property, compact, checkingMedia, rough } = useEditor()
   const viewport = useRef<HTMLDivElement>(null)
   const [offset, scroll] = useState(0)
   const [viewportWidth, setWidth] = useState(innerWidth)
+  const [laneWidth, setLaneWidth] = useState(0)
   useEffect(() => {
-    const resize = new ResizeObserver(() => setWidth(viewport.current?.clientWidth ?? innerWidth))
-    resize.observe(viewport.current!)
+    const el = viewport.current!
+    const title = el.querySelector('.track-title')
+    const resize = new ResizeObserver(() => {
+      setWidth(el.clientWidth)
+      setLaneWidth(Math.max(0, el.clientWidth - (title?.clientWidth ?? 0)))
+    })
+    resize.observe(el)
+    if (title) resize.observe(title)
     return () => resize.disconnect()
-  }, [])
+  }, [p.tracks[0]?.id])
   const [ghost, setGhost] = useState<Ghost>()
   const [box, setBox] = useState<Box>()
   const highlight = useMemo(() => new Set(linked(p, selected)), [p, selected])
@@ -445,6 +479,9 @@ export function Timeline() {
                     {shown.map(
                       (c) => c.outgoing && <TransitionBadge key={c.id} track={t} clip={c} zoom={zoom} />,
                     )}
+                    {rough?.track === t.id && (
+                      <RoughMarks review={rough} zoom={zoom} offset={offset} width={laneWidth} />
+                    )}
                     {ghost &&
                       moves
                         .filter((m) => m.target === t.id)
@@ -470,7 +507,7 @@ export function Timeline() {
             {box && <div className="marquee" style={{ ...box }} />}
           </div>
         </div>
-        <Head offset={offset} />
+        <Head offset={offset} width={laneWidth} viewport={viewport} />
         {ghost?.snap != null && (
           <div className="head-layer">
             <div className="guide" style={{ left: (ghost.snap / T) * zoom - offset }} />

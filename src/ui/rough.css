@@ -1,0 +1,430 @@
+.upper.rough-open {
+  grid-template-columns: clamp(262px, 22vw, 340px) minmax(0, 1fr) clamp(264px, 22vw, 350px);
+}
+.rough-open > .rough-settings,
+.rough-open > .rough-results {
+  container-type: size;
+}
+.rough-accent,
+.rough-tool.btn:not(:disabled) svg {
+  color: var(--mint);
+}
+.rough-options {
+  padding: 0 15px 16px;
+}
+.rough-source {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 44px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.rough-source strong {
+  color: var(--text);
+  font-weight: 500;
+}
+.rough-source svg,
+.rough-source .mono {
+  flex: none;
+}
+.rough-wave {
+  height: clamp(44px, 15cqh, 82px);
+  border-radius: 5px;
+  background: var(--inset);
+  position: relative;
+  overflow: hidden;
+}
+.rough-wave svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.rough-scrub {
+  position: absolute;
+  inset: 0;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.rough-scrub:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: -2px;
+  border-radius: 5px;
+}
+.rough-cursor {
+  position: absolute;
+  inset-block: 0;
+  width: 1.5px;
+  background: var(--head);
+  pointer-events: none;
+}
+.rough-cursor.peek {
+  width: 1px;
+  background: #ffffff70;
+}
+.rough-probe {
+  position: absolute;
+  pointer-events: none;
+  top: 4px;
+  font-size: 10.5px;
+  line-height: 18px;
+  border-radius: 3px;
+  padding: 0 5px;
+  background: #080a0ee8;
+  color: var(--text);
+}
+.rough-params {
+  display: grid;
+  gap: clamp(10px, 3.2cqh, 20px);
+  margin-top: clamp(14px, 5cqh, 26px);
+}
+.rough-param {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+}
+.rough-param .range-field {
+  gap: 9px;
+}
+.rough-param .range-field .n-field {
+  flex-basis: 68px;
+}
+.rough-param input[type='range']::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--mint) var(--progress), #414853 var(--progress));
+}
+.rough-hint {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  color: var(--quiet);
+  margin-top: 22px;
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+.rough-hint span {
+  flex: none;
+  height: 10px;
+  width: 11px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(-45deg, #ffcb7044 0 3px, #ffcb70b0 3px 4px);
+}
+.rough-hotkeys {
+  display: flex;
+  align-items: center;
+  margin-top: 9px;
+  gap: 4px;
+  color: var(--quiet);
+  font-size: 11px;
+}
+.rough-hotkeys kbd {
+  padding: 1px 4px;
+  border: 1px solid var(--outline);
+  border-radius: 4px;
+  min-width: 17px;
+  text-align: center;
+  font-size: 10px;
+  line-height: 14px;
+}
+.rough-hotkeys kbd:nth-child(n + 3) {
+  margin-left: 6px;
+}
+.rough-results .panel-head {
+  gap: 4px;
+  padding-right: 8px;
+}
+.rough-count {
+  color: var(--quiet);
+  font-size: 11px;
+  background: var(--surface);
+  padding: 1px 6px;
+  border-radius: 4px;
+  margin-left: 4px;
+  white-space: nowrap;
+}
+.rough-results h2 {
+  white-space: nowrap;
+}
+.rough-results input[type='checkbox'] {
+  appearance: none;
+  background: var(--inset);
+  border: 1px solid #707a88;
+  border-radius: 3px;
+  display: grid;
+  place-content: center;
+  padding: 0;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  cursor: pointer;
+}
+.rough-results input[type='checkbox']:is(:checked, :indeterminate) {
+  background: var(--mint);
+  border-color: var(--mint);
+}
+.rough-results input[type='checkbox']:checked::after {
+  content: '';
+  width: 4px;
+  height: 7px;
+  border: solid #133b34;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.rough-results input[type='checkbox']:indeterminate::after {
+  content: '';
+  width: 8px;
+  height: 2px;
+  background: #133b34;
+}
+@media (forced-colors: active) {
+  .rough-results input[type='checkbox'] {
+    appearance: auto;
+  }
+  .rough-results input[type='checkbox']::after {
+    display: none;
+  }
+}
+.rough-columns,
+.rough-item {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 16px minmax(0, 1fr) 56px 30px;
+  column-gap: 10px;
+  padding: 0 10px 0 15px;
+  font-size: 12px;
+}
+.rough-columns {
+  height: 34px;
+  flex: none;
+  color: var(--quiet);
+  border-bottom: 1px solid var(--line);
+  background: #171a20;
+  font-size: 11.5px;
+}
+.rough-columns > :nth-child(3) {
+  text-align: right;
+}
+.rough-columns > svg {
+  justify-self: center;
+}
+.rough-list {
+  flex: 1;
+  min-height: 0;
+}
+.rough-item {
+  position: absolute;
+  inset-inline: 0;
+  border-bottom: 1px solid var(--line);
+}
+.rough-item:hover {
+  background: var(--surface);
+}
+.rough-item.current {
+  background: #203634;
+  box-shadow: inset 2px 0 var(--mint);
+}
+.rough-item .rough-location {
+  grid-column: 2/4;
+  align-self: stretch;
+  justify-content: space-between;
+  font-size: 12px;
+  gap: 2px;
+}
+.rough-item .rough-location:focus-visible {
+  outline-offset: -3px;
+  border-radius: 5px;
+}
+.rough-item.current .rough-location {
+  color: var(--mint);
+}
+.rough-location span + span {
+  color: var(--quiet);
+}
+.rough-item.skipped .rough-location {
+  color: var(--faint);
+}
+.rough-item.skipped .rough-keep {
+  font-size: 11px;
+  color: var(--quiet);
+  padding: 2px 6px;
+  background: var(--hover);
+  border-radius: 4px;
+}
+.rough-listen.btn {
+  color: var(--quiet);
+}
+.rough-empty {
+  flex: 1;
+  min-height: 0;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  align-items: center;
+  gap: 11px;
+  color: var(--quiet);
+  text-align: center;
+  line-height: 1.7;
+}
+.rough-empty > svg {
+  color: var(--mint);
+}
+.rough-empty[role='alert'] > svg {
+  color: var(--gold);
+}
+.rough-empty progress {
+  height: 5px;
+}
+.rough-foot {
+  flex: none;
+  border-top: 1px solid var(--outline);
+  padding: 12px 15px;
+}
+.rough-total {
+  display: flex;
+  justify-content: space-between;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.rough-total strong {
+  font-size: 13px;
+  color: var(--mint);
+  font-weight: 500;
+}
+.rough-warning {
+  padding: 7px 12px;
+  color: var(--gold);
+  font-size: 12px;
+  background: #42342377;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  max-height: 24cqh;
+  overflow: auto;
+}
+.rough-dense {
+  position: absolute;
+  top: 6px;
+  height: calc(100% - 12px);
+  z-index: 3;
+  pointer-events: none;
+}
+.rough-dense path {
+  cursor: pointer;
+  pointer-events: visiblePainted;
+}
+.track-lane .rough-mark {
+  position: absolute;
+  inset-block: 6px;
+  z-index: 3;
+  padding: 0;
+  overflow: hidden;
+  color: #fff3ca;
+  border-radius: 2px;
+  box-shadow:
+    inset 1px 0 #ffd28c,
+    inset -1px 0 #ffd28c;
+  background: repeating-linear-gradient(-45deg, #5e4120be 0 5px, #ffbf60a6 5px 7px);
+}
+.track-lane .rough-mark.skipped {
+  background: #0b171b30;
+  box-shadow: none;
+  border: 1px dashed #ecf8ff88;
+}
+.track-lane .rough-mark:hover,
+.track-lane .rough-mark.current {
+  box-shadow: inset 0 0 0 2px #fff2c8;
+  filter: brightness(1.15);
+}
+@container (max-height:430px) {
+  .rough-source {
+    height: 34px;
+  }
+  .rough-params {
+    gap: 9px;
+    margin-top: 12px;
+  }
+  .rough-hint {
+    margin-top: 10px;
+    padding-top: 8px;
+  }
+  .rough-hotkeys {
+    margin-top: 6px;
+  }
+}
+@container (max-height:345px) {
+  .rough-params {
+    gap: 6px;
+    margin-top: 9px;
+  }
+  .rough-options {
+    padding-bottom: 9px;
+  }
+  .rough-columns {
+    height: 28px;
+  }
+}
+@media (max-width: 1000px) {
+  .tools .rough-tool span {
+    display: none;
+  }
+  .tools .rough-tool.btn.labeled {
+    padding: 0;
+  }
+  .tools > .mono {
+    display: none;
+  }
+}
+
+.rough-actions {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 9px;
+  margin-top: 10px;
+}
+.rough-confirm {
+  width: 436px;
+}
+.rough-confirm .form {
+  gap: 14px;
+}
+.rough-change {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 15px;
+  background: var(--inset);
+  padding: 13px;
+  border-radius: 6px;
+  font-size: 18px;
+  color: var(--quiet);
+}
+.rough-change strong {
+  color: var(--mint);
+  font-weight: 600;
+}
+.rough-impact {
+  display: grid;
+  gap: 6px;
+  line-height: 1.6;
+  color: var(--quiet);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.rough-warning button {
+  display: block;
+  color: var(--gold);
+  text-decoration: underline;
+  line-height: 1.8;
+}
+@container (max-height:390px) {
+  .rough-foot {
+    padding: 8px 12px;
+  }
+  .rough-actions {
+    margin-top: 6px;
+  }
+}

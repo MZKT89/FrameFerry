@@ -1,7 +1,7 @@
 import { type Clip, type Project, type Track, endOf, findClip, id } from './project'
 import { writable, place, canPlace } from './edit'
 import { addTrack } from './tracks'
-import { type TextRun, defaultText } from './text'
+import { type TextRun, type TextStyle, defaultText } from './text'
 import { type Tick, T, frame, nearest, clamp, pad, up } from './time'
 import { shiftedKeys } from './animation'
 
@@ -182,4 +182,34 @@ export function applyStyle(p: Project, from: string, keys?: string[]) {
       writable(t)
       c.text = { ...c.text, style: { ...original.style } }
     }
+}
+
+/** Confirmation creates one new lane even if an empty caption lane is available. */
+export function addRecognizedCues(p: Project, cues: Cue[], style?: TextStyle) {
+  if (!cues.length || cues.length > 20000) throw Error('请保留 1 至 20000 条字幕')
+  const step = frame(p.sequence.fps[0])
+  let previous = 0
+  const clips = cues.map(({ start, end, content }) => {
+    if (
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      start % step ||
+      end % step ||
+      start < previous ||
+      end <= start
+    )
+      throw Error('识别字幕的时间范围无效')
+    const clean = content.trim()
+    if (!clean || clean.length > 4096 || clean.includes('\0')) throw Error('请填写空白字幕或删除该行')
+    previous = end
+    const text = defaultText('subtitle')
+    if (style) text.style = { ...style }
+    return makeClip(p, { ...text, content: clean }, start, end - start)
+  })
+  const lane = addTrack(p, 'caption')
+  let n = 1
+  while (p.tracks.some((t) => t.name === '自动字幕 ' + n)) n++
+  lane.name = '自动字幕 ' + n
+  lane.clips = clips
+  return { target: lane.id, first: clips[0].id }
 }

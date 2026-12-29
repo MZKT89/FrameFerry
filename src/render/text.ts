@@ -8,42 +8,64 @@ let budget = 0
 const maxBytes = 24 * 1024 * 1024
 const words = new Intl.Segmenter('zh-CN', { granularity: 'word' })
 const glyphs = new Intl.Segmenter('zh-CN', { granularity: 'grapheme' })
-function wrap(ctx: CanvasRenderingContext2D, value: string, max: number) {
+const closing = /^[，。、！？；：”’」』》】）〉…％,.:;!?%\])]/u
+const opening = /[“‘「『《【（〈(\[]$/u
+
+/** Keep punctuation attached to its word and split overlong runs on grapheme boundaries. */
+export function wrapText(value: string, max: number, width: (s: string) => number, subtitle = true) {
   const lines: string[] = []
   for (const paragraph of value.split('\n')) {
-    let current = ''
+    if (width(paragraph) <= max) {
+      lines.push(paragraph.trimEnd())
+      continue
+    }
+    const tokens: string[] = []
     for (const { segment } of words.segment(paragraph)) {
-      if (ctx.measureText(current + segment).width <= max) {
-        current += segment
+      const last = tokens.length - 1
+      if (
+        subtitle &&
+        last >= 0 &&
+        (opening.test(tokens[last]) || (closing.test(segment) && tokens[last].trim()))
+      )
+        tokens[last] += segment
+      else tokens.push(segment)
+    }
+    let current = ''
+    for (const token of tokens) {
+      if (width(current + token) <= max) {
+        current += token
         continue
       }
-      if (current) {
-        lines.push(current.trimEnd())
-        current = ''
-      }
-      if (!segment.trim()) continue
-      if (ctx.measureText(segment).width <= max) {
-        current = segment
+      if (current.trimEnd()) lines.push(current.trimEnd())
+      current = ''
+      if (!token.trim()) continue
+      if (width(token) <= max) {
+        current = token
         continue
       }
-      for (const g of glyphs.segment(segment)) {
-        if (current && ctx.measureText(current + g.segment).width > max) {
+      // URLs, long words and very narrow columns.
+      const units = Array.from(glyphs.segment(token), (g) => g.segment)
+      for (let i = 0; i < units.length; i++) {
+        const char = units[i]
+        const pair = subtitle && closing.test(units[i + 1] ?? '') ? char + units[i + 1] : char
+        if (current && width(current + pair) > max) {
           lines.push(current)
           current = ''
         }
-        current += g.segment
+        current += char
       }
     }
-    lines.push(current.trimEnd())
+    if (current || !paragraph.trim()) lines.push(current.trimEnd())
   }
   return lines
 }
-/** Rasterize at project resolution once, keep the transparent plane compact.
- * Coordinates in the inspector are defined at a 1080 px short side. */
-function rasterize(text: TextRun, size: Size): Raster {
+
+let measuring: CanvasRenderingContext2D | undefined
+export function measureTextRun(text: TextRun, size: Size) {
   const { style: s, content } = text
-  const canvas = document.createElement('canvas')
-  const ctx = canvas.getContext('2d')
+  // Reuse one measuring context when laying out a whole subtitle track.
+  measuring ??= document.createElement('canvas').getContext('2d') ?? undefined
+  const ctx = measuring
   if (!ctx) throw Error('无法创建文字画布')
   const unit = Math.min(size.width, size.height) / 1080
   const font = (s.italic ? 'italic ' : '') + (s.bold ? '700 ' : '400 ') + s.size + 'px ' + faces[s.family]
@@ -51,11 +73,12 @@ function rasterize(text: TextRun, size: Size): Raster {
   const padX = s.bgOpacity ? s.size * 0.41 : 0,
     padY = s.bgOpacity ? s.size * 0.16 : 0
   const width = Math.max(s.size, ((size.width / unit) * s.lineWidth) / 100 - padX * 2)
-  const rows = wrap(ctx, content, width)
+  const rows = wrapText(content, width, (r) => ctx.measureText(r).width, text.role === 'subtitle')
   const line = s.size * s.lineHeight
   const padding = Math.ceil(Math.max(s.stroke + 2, s.shadow * 2.5, s.size * (s.italic ? 0.22 : 0.08))) + 2
   const bodyW = Math.max(s.size * 0.5, ...rows.map((r) => ctx.measureText(r).width))
-  const bodyH = Math.max(s.size * 1.2, line) * rows.length
+  const rowHeight = Math.max(s.size * 1.2, line)
+  const bodyH = text.role === 'subtitle' ? rowHeight + (rows.length - 1) * line : rowHeight * rows.length
   const w = bodyW + padX * 2,
     h = bodyH + padY * 2
   const density = Math.min(
@@ -64,8 +87,29 @@ function rasterize(text: TextRun, size: Size): Raster {
     4096 / (h + 2 * padding),
     (size.height * 0.96) / (h + 2 * padding),
   )
-  canvas.width = Math.max(2, Math.ceil((w + padding * 2) * density))
-  canvas.height = Math.max(2, Math.ceil((h + padding * 2) * density))
+  return {
+    width: Math.max(2, Math.ceil((w + padding * 2) * density)),
+    height: Math.max(2, Math.ceil((h + padding * 2) * density)),
+    w,
+    h,
+    bodyW,
+    font,
+    rows,
+    line,
+    density,
+  }
+}
+
+/** Rasterize at project resolution once, keep the transparent plane compact.
+ * Coordinates in the inspector are defined at a 1080 px short side. */
+function rasterize(text: TextRun, size: Size): Raster {
+  const { style: s, content } = text
+  const { width, height, w, h, bodyW, font, rows, line, density } = measureTextRun(text, size)
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw Error('无法创建文字画布')
   ctx.translate(canvas.width / 2, canvas.height / 2)
   ctx.scale(density, density)
   if (s.bgOpacity && content.trim()) {

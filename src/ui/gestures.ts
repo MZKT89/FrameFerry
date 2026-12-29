@@ -228,13 +228,22 @@ export function startClip(e: React.PointerEvent, track: Track, c: Clip, edge?: E
     },
   )
 }
-function scrubAt(event: React.PointerEvent<HTMLElement>, at: (x: number) => Tick, timeline: boolean) {
+export function scrubAt(
+  event: React.PointerEvent<HTMLElement>,
+  at: (x: number) => Tick,
+  timeline: boolean,
+  released?: (time: Tick) => void,
+) {
   if (event.button !== 0 || E.s.busy || E.s.modal) return
   event.stopPropagation()
   if (timeline && E.s.source) E.patch({ source: undefined })
   const session = E.deck.beginScrub(timeline ? E.p : undefined)
   let last = at(event.clientX)
   session.move(last)
+  const finish = (time: Tick) => {
+    session.finish(time)
+    released?.(time)
+  }
   // The pointer can already be gone when WebKit delivers a queued event.
   // Window-level listeners still receive its release/cancellation.
   try {
@@ -248,8 +257,8 @@ function scrubAt(event: React.PointerEvent<HTMLElement>, at: (x: number) => Tick
       last = at(e.clientX)
       session.move(last)
     },
-    (e) => session.finish(at(e.clientX)),
-    () => session.finish(last),
+    (e) => finish(at(e.clientX)),
+    () => finish(last),
     0,
   )
 }

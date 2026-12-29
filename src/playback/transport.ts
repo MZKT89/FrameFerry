@@ -2,7 +2,7 @@ import { type Asset, type Project, lengthOf } from '../core/project'
 import { type Tick, clamp, frame, last, nearest, ticks } from '../core/time'
 import { desktop, reason } from '../adapters/media'
 import { PlaneBuffers, type YuvImage } from '../render/yuv'
-import { playbackStreams } from './streams'
+import { jumpCut, jumpFrames, playbackStreams } from './streams'
 import { deferAnalysis, limitAnalysis } from '../adapters/analysis'
 import { Compositor, type DrawLayer } from '../render/compositor'
 import { evaluate } from '../render/evaluate'
@@ -10,11 +10,12 @@ import { MediaPool } from './pool'
 import { videoBeat, CatchUp } from './clock'
 import { PreviewResolution, type Quality } from './quality'
 import { ScrubQueue } from './scrub'
-import { Sound } from './audio'
+import { Sound, type Audition } from './audio'
 
 export interface PlaybackState {
   time: Tick
   playing: boolean
+  audition?: boolean
   scrubbing?: boolean
   rendered: Tick
   preview?: { edge: number; source: 'original' | 'mixed' | 'proxy' | 'none' }
@@ -154,16 +155,6 @@ export class Transport {
     const streams = desktop ? playbackStreams(visible) : visible
     this.pool.pause(new Set(streams.map((l) => l.id)))
     this.busy = true
-    if (desktop && !playing && !scrubbing && this.canPrepare && streams.length) {
-      this.prepareTimer = window.setTimeout(() => {
-        if (signal.aborted || !this.view || this.playing || this.time !== time || !this.canPrepare?.()) return
-        this.pool.prepare(streams)
-        this.sound.prepare(this.project, time, this.source)
-        this.prepareTimer = window.setTimeout(() => {
-          if (!signal.aborted && !this.playing) this.pool.pause()
-        }, 3500)
-      }, 55)
-    }
     const timeout = setTimeout(() => {
       if (!signal.aborted) this.patch({ waiting: true })
     }, 140)
@@ -186,11 +177,30 @@ export class Transport {
       if (expired?.()) return
       const layers = frames.filter((item) => item.image) as DrawLayer[]
       this.view.draw(layers, width, height, this.picker)
+      // Give a cold exact seek both decoders until it has reached the canvas.
+      // A following seek or immediate playback cancels this speculative work.
+      if (desktop && !playing && !scrubbing && this.canPrepare && streams.length) {
+        this.prepareTimer = window.setTimeout(() => {
+          if (signal.aborted || !this.view || this.playing || this.time !== time || !this.canPrepare?.())
+            return
+          this.pool.prepare(streams)
+          this.sound.prepare(this.project, time, this.source)
+          this.prepareTimer = window.setTimeout(() => {
+            if (!signal.aborted && !this.playing) this.pool.pause()
+          }, 3500)
+        }, 55)
+      }
       if (playing && desktop && this.playing && time + this.step < this.length) {
         const forecast = (at: Tick) =>
           playbackStreams(evaluate(this.project, at, this.source).filter((l) => l.visible))
         const later = time + 2 * this.step
         this.pool.prepare(forecast(time + this.step), true, later < this.length ? forecast(later) : [])
+        const ahead = time + jumpFrames * this.step
+        this.pool.anticipate(
+          time,
+          ahead,
+          ahead < this.length ? jumpCut(streams, ahead, this.step, forecast) : undefined,
+        )
       }
       let proxies = 0,
         videos = 0
@@ -227,6 +237,7 @@ export class Transport {
   // old closures as well as any still-pending image.
   beginScrub(sequence?: Project) {
     this.pause(false)
+    if (desktop) this.resumeAnalysis = limitAnalysis()
     this.pending?.abort()
     this.busy = false
     if (sequence) {
@@ -264,15 +275,16 @@ export class Transport {
     if (was) {
       this.pending?.abort()
       this.busy = false
-      this.patch({ playing: false, scrubbing: false, waiting: false })
+      this.patch({ playing: false, audition: false, scrubbing: false, waiting: false })
       if (exact) void this.render(this.time)
     }
   }
   seek(value: Tick) {
+    const resume = desktop ? limitAnalysis() : undefined
     this.pause(false)
     const time = this.bounded(value)
     this.patch({ time, error: undefined })
-    return this.render(time)
+    return this.render(time).finally(resume)
   }
   stepBy(delta: number) {
     return this.seek(this.time + delta * this.step)
@@ -281,15 +293,15 @@ export class Transport {
     if (this.playing) this.pause()
     else void this.play()
   }
-  async play() {
-    if (this.scrubbing) this.pause(false)
+  async play(audition?: Audition) {
+    if (this.scrubbing || audition) this.pause(false)
     if (!this.length || this.playing) return
     const step = this.step
-    const duration = this.length
-    const from = this.time >= last(duration, step) ? 0 : this.time
+    const duration = audition?.end ?? this.length
+    const from = audition?.start ?? (this.time >= last(duration, step) ? 0 : this.time)
     const epoch = ++this.epoch
     this.beginResolution(from)
-    this.patch({ playing: true, time: from, error: undefined })
+    this.patch({ playing: true, audition: !!audition, time: from, error: undefined })
     const resume = deferAnalysis()
     try {
       const origin = await this.sound.start(
@@ -303,6 +315,7 @@ export class Transport {
             this.patch({ error: '声音读取失败 · ' + reason(err) })
           }
         },
+        audition,
       )
       if (epoch !== this.epoch) return
       if (desktop) this.resumeAnalysis = limitAnalysis()

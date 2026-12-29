@@ -1,0 +1,35 @@
+[
+  {
+    "name": "tiny",
+    "bytes": 77691713,
+    "ggml": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+    "converted": "a38bcb31dcd68cf7d9a630e2148ccf0656f95ac87c5bcbc4064a689f383b2059",
+    "openai": "65147644a518d12f04e32d6f3b26facc3f8dd46e5390956a9424a650c0ce22b9"
+  },
+  {
+    "name": "base",
+    "bytes": 147951465,
+    "ggml": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+    "converted": "46efeef38ca82aca008ed8edf3cc8e0865b4c793b38ae69d69d11b3aaf00f1b8",
+    "openai": "ed3a0b6b1c0edf879ad9b11b1af5a0e6ab5db9205f891f668f8b0e6c6326e34e"
+  },
+  {
+    "name": "small",
+    "bytes": 487601967,
+    "ggml": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+    "converted": "80345e749f165c908a4790f13191894c57bae4681872495cf0f4c302639c8076",
+    "openai": "9ecf779972d90ba49c06d968637d720dd632c55bbf19d441fb42bf17a411e794"
+  },
+  {
+    "name": "large-v3-turbo-q5_0",
+    "bytes": 574041195,
+    "ggml": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+    "openai": "aff26ae408abcba5fbf8813c21e62b0941638c5f6eebfb145be0c9839262a19a"
+  },
+  {
+    "name": "large-v3-turbo",
+    "bytes": 1624555275,
+    "ggml": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+    "openai": "aff26ae408abcba5fbf8813c21e62b0941638c5f6eebfb145be0c9839262a19a"
+  }
+]

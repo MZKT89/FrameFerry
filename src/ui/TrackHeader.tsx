@@ -264,6 +264,12 @@ export function ClipActions({ clip, track }: { clip: Clip; track: Track }) {
         <Scissors />
         分割<kbd>⌘ B</kbd>
       </button>
+      {!!asset?.channels && clip.freezeAt == null && (
+        <button onClick={() => E.openRough(clip.id)}>
+          <AudioLines />
+          智能粗剪
+        </button>
+      )}
       <button onClick={() => E.copy()}>
         <Copy />
         复制<kbd>⌘ C</kbd>

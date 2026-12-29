@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Layer } from '../src/render/evaluate'
-import { playbackStreams } from '../src/playback/streams'
+import { jumpCut, playbackStreams } from '../src/playback/streams'
 
 const layer = (id: string, fingerprint: string, sourceTime = 0) =>
   ({ id, asset: { kind: 'video', fingerprint }, sourceTime }) as Layer
@@ -31,4 +31,28 @@ describe('预览解码流', () => {
     ] as Layer[]
     expect(playbackStreams(layers)).toEqual(layers)
   })
+})
+
+it('只提前准备同素材的硬跳切，连续窗口、换源、变速和叠化不预热', () => {
+  const a = layer('video-a', 'one', 900)
+  const b = { ...a, sourceTime: 1230 }
+  a.rate = b.rate = 1
+  a.clip = { id: 'a', start: 0, duration: 600 } as Layer['clip']
+  b.clip = { id: 'b', start: 600, duration: 600 } as Layer['clip']
+  expect(jumpCut([a], 600, 10, () => [b])).toBe(b)
+  expect(jumpCut([a], 600, 10, () => [{ ...b, sourceTime: 20 }])?.sourceTime).toBe(20)
+  for (const at of [590, 610])
+    expect(
+      jumpCut([a], at, 10, () => {
+        throw Error('越过窗口')
+      }),
+    ).toBeUndefined()
+  for (const other of [
+    { ...b, sourceTime: 960 },
+    { ...b, rate: -1 },
+    { ...b, asset: { ...b.asset } },
+    { ...b, transition: { kind: 'black' } },
+  ]) {
+    expect(jumpCut([a], 600, 10, () => [other as Layer])).toBeUndefined()
+  }
 })

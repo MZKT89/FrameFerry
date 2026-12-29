@@ -26,6 +26,7 @@ import { type FPS, rates } from '../core/time'
 import { ProjectDialogs } from './ProjectDialogs'
 import { ExportDialog } from './Export'
 import { desktop } from '../adapters/media'
+import { SpeechBadge } from './Speech'
 
 const shortcutList = [
   ['新建、打开工程', '⌘ N  /  ⌘ O'],
@@ -159,7 +160,8 @@ export function Header() {
       </div>
       <div className="row header-right">
         {!desktop && <span className="web-tag">浏览器预览</span>}
-        {!cinema && (
+        {E.s.speech && !E.s.rough && !E.s.speechOpen && <SpeechBadge review={E.s.speech} />}
+        {!cinema && !E.s.rough && !E.s.speechOpen && (
           <Button
             icon={PanelRight}
             label="显示属性"

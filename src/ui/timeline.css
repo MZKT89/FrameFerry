@@ -85,6 +85,13 @@
 .clip.lost {
   background: #692f38;
 }
+.clip.narrow-cut {
+  border-radius: 1px;
+  box-shadow: none;
+}
+.clip.narrow-cut.selected {
+  background: var(--mint);
+}
 .clip-name {
   display: flex;
   align-items: center;

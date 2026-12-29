@@ -27,3 +27,8 @@ target/
 *.tsbuildinfo
 test-results/
 coverage/
+
+# Local speech models
+*.bin
+*.safetensors
+*.pt

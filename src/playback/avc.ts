@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Movie } from 'mp4box'
+import { movieIndex } from '../adapters/movieIndex'
 import { T } from '../core/time'
 
 type Sample = { tick: number; offset: number; size: number; key: boolean }
@@ -10,6 +10,8 @@ type Index = {
   groups: number[]
   config: VideoDecoderConfig
   budget: number
+  windowFrames: number
+  linearPreview: boolean
 }
 type Video = { path: string; bytes: number; width: number; height: number; exportFPS?: number }
 
@@ -39,19 +41,8 @@ function read(path: string, offset: number, length: number) {
 async function indexVideo({ path, bytes, width, height, exportFPS }: Video): Promise<Index> {
   if (typeof VideoDecoder !== 'function' || typeof VideoFrame !== 'function')
     throw Error('系统未开放视频解码接口')
-  const { createFile, MP4BoxBuffer } = await import('mp4box')
-  const reader = createFile(false)
-  let movie: Movie | undefined
-  reader.onReady = (m) => {
-    movie = m
-  }
-  let offset = 0
-  for (let i = 0; i < 32 && !movie && offset < bytes; i++) {
-    const part = await read(path, offset, Math.min(bytes - offset, 512 * 1024))
-    const next = reader.appendBuffer(MP4BoxBuffer.fromArrayBuffer(part, offset))
-    offset = next > offset ? next : offset + part.byteLength
-  }
-  const track = (movie as Movie | undefined)?.videoTracks[0]
+  const { reader, movie, header } = await movieIndex(bytes, (offset, length) => read(path, offset, length))
+  const track = movie.videoTracks[0]
   if (!track || !track.codec.startsWith('avc1') || track.nb_samples > 600000) throw Error('需使用通用解码器')
   const edits = reader.getTrackById(track.id).edts?.elst?.entries
   if (edits && (edits.length !== 1 || edits[0].media_rate_integer !== 1 || edits[0].media_time < 0))
@@ -76,7 +67,8 @@ async function indexVideo({ path, bytes, width, height, exportFPS }: Video): Pro
       ))
   )
     throw Error('视频样本排列需要通用解码器')
-  const description = await read(path, box.start + box.hdr_size, box.size - box.hdr_size)
+  if (box.start + box.size > header.byteLength || box.size <= box.hdr_size) throw Error('视频配置不完整')
+  const description = header.slice(box.start + box.hdr_size, box.start + box.size)
   const config: VideoDecoderConfig = {
     codec: track.codec,
     codedWidth: width,
@@ -105,7 +97,28 @@ async function indexVideo({ path, bytes, width, height, exportFPS }: Video): Pro
       : Math.min(4, Math.floor((72 * 1024 * 1024) / bytesPerGroup))
   order.sort((a, b) => a.tick - b.tick)
   if (exportFPS != null && !matchesCadence(order, exportFPS)) throw Error('视频时间戳需要逐帧核对')
-  return { samples, groups, order, config, budget }
+  const linearPreview = exportFPS == null && order.every((p, i) => p.sample === i)
+  const windowFrames = decodeWindow(width, height, linearPreview)
+  return { samples, groups, order, config, budget, windowFrames, linearPreview }
+}
+
+// A linear preview has no reordered frames to hold for presentation. Bound
+// its initial burst and the live surface set, while keeping the full input
+// window for B frames, reverse fallbacks and offline work.
+export function decodeWindow(width: number, height: number, linearPreview: boolean) {
+  const bytes = (linearPreview ? 24 : 48) * 1024 * 1024
+  return Math.min(20, Math.max(5, Math.floor(bytes / (width * height * 1.5))))
+}
+
+function atTick({ order }: Index, tick: number) {
+  let lo = 0,
+    hi = order.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (order[mid].tick <= tick) lo = mid + 1
+    else hi = mid
+  }
+  return order[Math.max(0, lo - 1)]
 }
 
 function stamp(tick: number) {
@@ -132,10 +145,7 @@ class PlaybackWindow {
     point: Point,
   ) {
     this.cursor = index.groups[point.group]
-    this.capacity = Math.min(
-      20,
-      Math.max(5, Math.floor((48 * 1024 * 1024) / (file.width * file.height * 1.5))),
-    )
+    this.capacity = index.windowFrames
     this.decoder = new VideoDecoder({
       output: (frame) => {
         if (this.closed || frame.timestamp < this.keep) {
@@ -237,6 +247,14 @@ class PlaybackWindow {
       notify()
     })
   }
+  prime(point: Point) {
+    this.keep = stamp(point.tick)
+    // Keep just the first three surfaces on standby. Discard preroll.
+    this.extend(point.sample + 3)
+  }
+  ready(point: Point) {
+    return !this.failure && !this.closed && this.frames.has(stamp(point.tick))
+  }
   async get(point: Point, signal: AbortSignal) {
     const time = stamp(point.tick)
     this.keep = time
@@ -273,6 +291,8 @@ function drop(group: Group) {
  * batch. During playback the following GOP is decoded ahead of the clock. */
 export class AvcReader {
   private index: Promise<Index>
+  private parsed?: Index
+  private standby?: { id: string; target: Point; reader: PlaybackWindow }
   private cache = new Map<number, Group>()
   private windows = new Map<string, PlaybackWindow>()
   private disposed = false
@@ -346,7 +366,31 @@ export class AvcReader {
     }
     return batch
   }
+  // Same-source jump cuts retain the current decoder until the last
+  // outgoing frame. A speculative read never changes its position.
+  primeCut(id: string, tick: number) {
+    const data = this.parsed
+    const active = this.windows.get(id)
+    if (!active || !data?.linearPreview || data.budget || this.disposed) return false
+    const target = atTick(data, tick)
+    if (active.usable(target) || target.sample - data.groups[target.group] > 60) return false
+    this.cancelCut()
+    try {
+      const reader = new PlaybackWindow(this.file, data, target)
+      this.standby = { id, target, reader }
+      reader.prime(target)
+      return true
+    } catch {
+      this.cancelCut()
+      return false
+    }
+  }
+  cancelCut() {
+    this.standby?.reader.close()
+    this.standby = undefined
+  }
   releaseInactive(active: Set<string>) {
+    if (this.standby && !active.has(this.standby.id)) this.cancelCut()
     for (const [id, w] of this.windows)
       if (!active.has(id)) {
         w.close()
@@ -357,21 +401,21 @@ export class AvcReader {
     const data = await this.index
     signal.throwIfAborted()
     if (this.disposed) throw new DOMException('已关闭', 'AbortError')
-    const { order } = data
-    let lo = 0,
-      hi = order.length
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1
-      if (order[mid].tick <= tick) lo = mid + 1
-      else hi = mid
-    }
-    const position = order[Math.max(0, lo - 1)]
+    this.parsed = data
+    const position = atTick(data, tick)
     if (!data.budget) {
       if (backward) throw Error('倒放使用逐帧解码')
       let reader = this.windows.get(id)
       if (!reader?.usable(position)) {
         reader?.close()
-        reader = new PlaybackWindow(this.file, data, position)
+        const cut = this.standby
+        if (playing && cut?.id === id && cut.target === position && cut.reader.ready(position)) {
+          reader = cut.reader
+          this.standby = undefined
+        } else {
+          if (cut?.id === id) this.cancelCut()
+          reader = new PlaybackWindow(this.file, data, position)
+        }
         this.windows.set(id, reader)
       }
       return reader.get(position, signal)

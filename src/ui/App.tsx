@@ -7,6 +7,8 @@ import { clamp } from '../core/time'
 import { editor as E, useEditor } from '../editor'
 import { Header, Dialogs } from './Header'
 import { Bin } from './Bin'
+import { SpeechSettings, SpeechDraft } from './Speech'
+import { RoughSettings, RoughResults, reviewKey } from './RoughCut'
 import { Monitor } from './Monitor'
 import { Inspector } from './Inspector'
 import { Timeline } from './Timeline'
@@ -17,6 +19,18 @@ export function keydown(e: KeyboardEvent) {
   if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || E.s.modal || E.s.busy || E.previewing)
     return
   const target = e.target as HTMLElement
+  const fileShortcut = (e.metaKey || e.ctrlKey) && /^(i|o|n|s|e)$/i.test(e.key)
+  const zoomShortcut =
+    !(e.metaKey || e.ctrlKey) && (/^[=+\-]$/.test(e.key) || (e.shiftKey && e.key.toLowerCase() === 'z'))
+  if (E.s.speechOpen && e.key === 'Escape') {
+    E.patch({ speechOpen: false })
+    e.preventDefault()
+    return
+  }
+  if (E.s.rough && !fileShortcut && !zoomShortcut) {
+    reviewKey(E.s.rough, e)
+    return
+  }
   if (
     target?.matches('input:not([type=range]),textarea,select,[contenteditable=true]') ||
     target?.isContentEditable
@@ -265,10 +279,24 @@ export default function App() {
       }}
     >
       <Header />
-      <div className="upper">
-        {!s.cinema && <Bin />}
+      <div className={s.rough ? 'upper rough-open' : s.speechOpen ? 'upper speech-open' : 'upper'}>
+        {!s.cinema &&
+          (s.rough ? (
+            <RoughSettings review={s.rough} />
+          ) : s.speech && s.speechOpen ? (
+            <SpeechSettings review={s.speech} />
+          ) : (
+            <Bin />
+          ))}
         <Monitor />
-        {!s.cinema && <Inspector />}
+        {!s.cinema &&
+          (s.rough ? (
+            <RoughResults review={s.rough} />
+          ) : s.speech && s.speechOpen ? (
+            <SpeechDraft review={s.speech} />
+          ) : (
+            <Inspector />
+          ))}
       </div>
       {!s.cinema && (
         <>

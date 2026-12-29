@@ -1,0 +1,441 @@
+.upper.speech-open {
+  grid-template-columns: clamp(260px, 22vw, 346px) minmax(0, 1fr) clamp(276px, 23vw, 376px);
+}
+.btn.speech-badge {
+  font-size: 12px;
+}
+.speech-options,
+.speech-draft {
+  container-type: size;
+}
+.speech-options .panel-head,
+.speech-draft .panel-head {
+  padding: 0 9px;
+  gap: 6px;
+}
+.speech-draft .panel-head {
+  padding-left: 14px;
+}
+.speech-private {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  color: var(--mint);
+  font-size: 11px;
+}
+.speech-form,
+.speech-prompt,
+.speech-list {
+  flex: 1;
+  min-height: 0;
+}
+.speech-form {
+  padding: 0 15px 11px;
+}
+.speech-form fieldset {
+  padding: 13px 0;
+  margin: 0;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.speech-form fieldset:last-child {
+  border-bottom: none;
+}
+.speech-form legend {
+  float: left;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  margin-bottom: 9px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  padding: 0;
+}
+.speech-form legend svg,
+.speech-draft .panel-head > svg {
+  color: var(--mint);
+}
+.speech-form fieldset:disabled label {
+  color: var(--faint);
+}
+.speech-field {
+  display: grid;
+  grid-template-columns: 65px minmax(0, 1fr);
+  align-items: center;
+  min-height: 32px;
+  clear: both;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.speech-field + .speech-field {
+  margin-top: 5px;
+}
+.speech-field select {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  height: 29px;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+.speech-toggle {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 9px;
+  font-size: 12px;
+  color: var(--quiet);
+  min-height: 19px;
+  cursor: pointer;
+}
+.speech-toggle input {
+  height: 13px;
+  width: 13px;
+  flex: none;
+  margin: 0;
+}
+.speech-toggle small {
+  font-size: 11px;
+  color: var(--faint);
+}
+.speech-toggle:has(input:disabled) {
+  cursor: default;
+  color: var(--faint);
+}
+.speech-pair {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 16px;
+}
+.speech-file {
+  display: flex;
+  border: 1px dashed var(--outline);
+  background: var(--inset);
+  border-radius: 6px;
+  margin-top: 6px;
+  color: var(--mint);
+}
+.speech-file .btn.labeled {
+  flex: 1;
+  justify-content: flex-start;
+  font-size: 12px;
+  color: inherit;
+  min-width: 0;
+}
+.speech-file.ready {
+  border-style: solid;
+  border-color: transparent;
+  background: var(--mint-dim);
+}
+.speech-switch {
+  margin-left: auto;
+  font-size: 11px;
+  flex: none;
+}
+.speech-file svg {
+  flex: none;
+}
+.speech-info {
+  font-size: 12px;
+  color: var(--quiet);
+  line-height: 1.55;
+  margin: 7px 0 0;
+}
+.speech-draft > .speech-info {
+  margin: 9px 13px;
+}
+.speech-draft .issue,
+.speech-options .issue {
+  color: var(--gold);
+}
+.speech-foot {
+  display: flex;
+  gap: 7px;
+  flex: none;
+  border-top: 1px solid var(--line);
+  padding: 11px 14px;
+}
+.speech-foot .btn {
+  flex: 1;
+  min-height: 32px;
+  font-size: 12px;
+}
+.speech-prompt {
+  display: flex;
+  flex-direction: column;
+  padding: 18px;
+}
+.speech-message,
+.speech-help {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.6;
+  margin: auto;
+  width: 100%;
+  max-width: 290px;
+  overflow-wrap: anywhere;
+}
+.speech-message {
+  padding: 13px 16px;
+}
+.speech-prompt > .speech-message {
+  padding: 0 3px;
+}
+.speech-message b,
+.speech-help b {
+  font-size: 14px;
+  line-height: 1.35;
+}
+.speech-message p,
+.speech-help p {
+  font-size: 12px;
+  color: var(--quiet);
+  margin: 0;
+}
+.speech-symbol {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  border-radius: 15px;
+  background: var(--mint-dim);
+  color: var(--mint);
+}
+.speech-help {
+  text-align: left;
+  align-items: stretch;
+  gap: 9px;
+}
+.speech-help .speech-symbol {
+  margin: 0 0 5px;
+}
+.speech-help strong {
+  font: 12px var(--mono);
+  color: var(--mint);
+  margin-top: 5px;
+}
+.speech-help strong span {
+  float: right;
+  color: var(--faint);
+}
+.speech-help input {
+  width: 100%;
+  color: var(--quiet);
+  font-size: 11px;
+  user-select: text;
+}
+.speech-help .btn {
+  font-size: 12px;
+}
+.speech-meter {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--mint);
+}
+.speech-meter b {
+  font-size: 24px;
+  letter-spacing: -0.035em;
+}
+.speech-message progress {
+  width: 100%;
+  height: 5px;
+  appearance: none;
+  border: none;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.speech-message progress::-webkit-progress-bar {
+  background: #303641;
+}
+.speech-message progress::-webkit-progress-value {
+  background: var(--mint);
+}
+.speech-list {
+  padding: 0 9px;
+  scroll-padding: 12px;
+}
+.speech-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  padding: 3px 6px;
+  background: #20242c;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.speech-line.current {
+  background: #213534;
+  border-color: #35655e;
+}
+.speech-line .row {
+  height: 24px;
+  gap: 3px;
+}
+.speech-line button.mono {
+  padding: 0;
+  font-size: 10px;
+  color: var(--quiet);
+}
+.speech-line button.mono:hover,
+.speech-line.current button.mono {
+  color: var(--mint);
+}
+.speech-line .mono span {
+  color: var(--faint);
+  margin-right: 2px;
+  font-size: 11px;
+}
+.speech-line i {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--gold);
+}
+.speech-line .btn.icon {
+  min-width: 21px;
+  width: 21px;
+  min-height: 21px;
+  height: 21px;
+}
+.speech-line textarea {
+  display: block;
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  font: inherit;
+  line-height: 1.45;
+  color: var(--text);
+  padding: 4px;
+  resize: none;
+  height: 48px;
+  user-select: text;
+}
+.speech-line textarea:focus {
+  background: var(--inset);
+  border-color: var(--mint);
+  outline: none;
+}
+.speech-line textarea[aria-invalid='true'] {
+  border-color: var(--head);
+}
+.speech-overlay {
+  pointer-events: none;
+}
+.speech-indicator {
+  position: absolute;
+  left: 11px;
+  top: 11px;
+  color: #fff;
+  background: #0b0f15b3;
+  font-size: 11px;
+  line-height: 21px;
+  padding: 0 8px;
+  border-radius: 5px;
+  pointer-events: none;
+}
+@container (max-height:510px) {
+  .speech-form fieldset {
+    padding: 8px 0;
+  }
+  .speech-form legend {
+    margin-bottom: 5px;
+  }
+  .speech-form .speech-toggle,
+  .speech-form .speech-info {
+    margin-top: 5px;
+  }
+  .speech-foot {
+    padding: 8px 12px;
+  }
+  .speech-field {
+    min-height: 27px;
+  }
+  .speech-field select {
+    height: 27px;
+  }
+}
+@container (max-height:365px) {
+  .speech-help,
+  .speech-message {
+    gap: 6px;
+  }
+  .speech-symbol {
+    display: none;
+  }
+}
+@media (max-width: 950px) {
+  .upper.speech-open {
+    grid-template-columns: 239px minmax(0, 1fr) 250px;
+  }
+  .speech-form {
+    padding-inline: 11px;
+  }
+  .speech-line i {
+    display: none;
+  }
+}
+
+.speech-field select {
+  appearance: none;
+  padding: 0 24px 0 9px;
+  border: 1px solid var(--outline);
+  border-radius: 5px;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--quiet) 50%) calc(100% - 12px) 51%/4px 4px no-repeat,
+    linear-gradient(135deg, var(--quiet) 50%, transparent 50%) calc(100% - 8px) 51%/4px 4px no-repeat,
+    var(--surface);
+}
+.speech-field select:disabled {
+  opacity: 1;
+  color: var(--quiet);
+}
+@container (max-height:450px) {
+  .speech-form {
+    padding-bottom: 3px;
+  }
+  .speech-form fieldset {
+    padding: 6px 0;
+  }
+  .speech-form legend {
+    line-height: 17px;
+    margin-bottom: 4px;
+  }
+  .speech-field + .speech-field {
+    margin-top: 4px;
+  }
+  .speech-field,
+  .speech-toggle,
+  .speech-file .btn {
+    min-height: 17px;
+  }
+  .speech-file .btn {
+    height: 25px;
+  }
+  .speech-form .speech-info {
+    margin-top: 4px;
+    line-height: 16px;
+  }
+  .speech-field select {
+    height: 25px;
+  }
+}
+.speech-foot select {
+  width: 38%;
+  min-width: 0;
+  height: 32px;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+.speech-foot select + .btn.labeled {
+  padding-inline: 6px;
+  white-space: nowrap;
+}

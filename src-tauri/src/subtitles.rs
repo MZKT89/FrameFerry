@@ -64,7 +64,7 @@ mod tests {
     #[test]
     fn srt_round_trip_without_overwrite() {
         let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let root = project.join("artifacts/checks");
+        let root = project.join(".build/test");
         fs::create_dir_all(&root).unwrap();
         let path = root.join(format!("{}.srt", uuid::Uuid::new_v4()));
         let source = read(&project.join("fixtures/captions.srt")).unwrap();

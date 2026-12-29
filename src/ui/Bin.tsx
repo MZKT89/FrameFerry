@@ -1,7 +1,8 @@
 import { previews, usePreviews } from '../adapters/preview'
 import { TransitionLibrary } from './Transitions'
 import { EffectLibrary } from './Effects'
-import { TextLibrary, SubtitleLibrary } from './TextLibrary'
+import { TextLibrary } from './TextLibrary'
+import { SubtitleLibrary } from './CaptionList'
 import { useState } from 'react'
 import {
   AudioLines,
@@ -72,7 +73,7 @@ export function Bin() {
       ) : tab === 'text' ? (
         <TextLibrary />
       ) : tab === 'subtitles' ? (
-        <SubtitleLibrary />
+        <SubtitleLibrary key={s.project.id} />
       ) : (
         <>
           <div className="media-tools">

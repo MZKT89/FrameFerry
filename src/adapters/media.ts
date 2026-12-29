@@ -10,7 +10,7 @@ import {
   writeProject,
 } from '../core/project'
 import { ticks } from '../core/time'
-import type { Movie } from 'mp4box'
+import { movieIndex } from './movieIndex'
 import { audioHeader } from './audioHeader'
 import { releaseAudio, webAudio } from './webAudio'
 
@@ -126,19 +126,8 @@ export async function hash(file: File): Promise<string> {
 }
 async function mp4Info(file: File) {
   if (!/\.(mov|mp4|m4a|m4v)$/i.test(file.name)) return
-  const { createFile, MP4BoxBuffer } = await import('mp4box')
-  const reader = createFile(false)
-  let info: Movie | undefined
-  reader.onReady = (m) => {
-    info = m
-  }
-  let offset = 0
-  for (let i = 0; i < 48 && offset < file.size && !info; i++) {
-    const data = await file.slice(offset, offset + 262144).arrayBuffer()
-    const next = reader.appendBuffer(MP4BoxBuffer.fromArrayBuffer(data, offset))
-    offset = next > offset ? next : offset + data.byteLength
-  }
-  return info as Movie | undefined
+  const { movie } = await movieIndex(file.size, (at, length) => file.slice(at, at + length).arrayBuffer())
+  return movie
 }
 
 export function waitEvent(element: HTMLMediaElement, name: string, timeout = 10000, signal?: AbortSignal) {
